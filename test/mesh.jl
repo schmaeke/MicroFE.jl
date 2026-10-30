@@ -7,10 +7,10 @@ faces(m, k) = unique(sort(c[findall(i -> isodd(b >> (i - 1)), eachindex(c))]) fo
 mid(xs) = sum(xs) / length(xs)
 vol(xs) = (J = reduce(hcat, xs[2:end] .- Ref(xs[1])); sqrt(abs(det(J' * J))) / factorial(length(xs) - 1))
 
-# colours partition the items, and items of one colour share no vertex
+# colours (lists of blocks of items) partition the items, and blocks of one colour share no vertex
 function validcolouring(cols, items, verts)
-    sort!(reduce(vcat, cols)) == sort(items) || return false
-    all(allunique(v for i in col for v in unique(verts(i))) for col in cols)
+    sort!(reduce(vcat, reduce(vcat, cols))) == sort(items) || return false
+    all(allunique(v for b in col for v in unique(v for i in b for v in verts(i))) for col in cols)
 end
 
 @testset "cubemesh d = $d" for d in 1:4
@@ -154,10 +154,13 @@ end
 
 @testset "colour counts, 3D" begin
     m = cubemesh(0:0.1:1, 0:0.1:1, 0:0.1:1)
-    @test length(m.ccolors) <= 40
-    @test length(m.fcolors) <= 120
-    # balanced: all colours but the last of each pass are within a few percent of each other
-    @test maximum(length, m.ccolors) <= 1.05 * sort(length.(m.ccolors))[2]
+    @test length(m.ccolors) <= 20
+    @test length(m.fcolors) <= 40
+    # blocks of 64 consecutive items, the last of each pass shorter
+    @test all(b -> length(b) == 64, sort(reduce(vcat, m.ccolors); by = first)[1:end-1])
+    # balanced: blocks per colour differ by at most one on a larger mesh
+    m = cubemesh(30, 30, 30)
+    @test maximum(length, m.ccolors) - minimum(length, m.ccolors) <= 1
 end
 
 @testset "refinement initialisation" begin
