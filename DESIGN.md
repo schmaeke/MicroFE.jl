@@ -203,6 +203,24 @@ refer to DGS. The full spec, with page references, came out of the refinement re
 
 ## Tasks and phases
 
+**Queued for the assembly/performance pass** (after the scatter-map decision):
+- The scatter map, the chosen variant of the two.
+- Block colouring for threaded locality.
+- The integrand cost at q2.
+- Assembly-side API polish:
+  - default degree `2·deg + 2` for scalar integrals;
+  - `assemble(f, mesh; on)`;
+  - clear errors for fields on different meshes and for integrands without the point argument;
+  - an `assemble!(f, A, …)` do-block method;
+  - the documentation text from the API-polish task.
+- **Global constant space `R`** (decided): `Field(mesh, R, C = 1)` has `C` global dofs, used as Lagrange multipliers for
+  mean-value or other global constraints. For example, `λ * q + μ * p` in a Stokes form fixes the mean pressure.
+  - Each cell's dofs are the same global ones. Its basis functions have value `e_c` and gradient 0.
+  - Writes to `(row, column)` pairs of other fields stay race-free under the cell colouring. The `(R, R)` block and the
+    `R` entries of vectors get contributions from every cell, so they need a per-thread reduction.
+  - The `sparsity` pattern gets a dense border row and column.
+- Periodic conditions, through vertex identification in the mesh, then the golf pass.
+
 Soft token budgets are given in brackets; the score counts `src/` and `ext/`.
 
 - **Phase 1 (parallel):**
