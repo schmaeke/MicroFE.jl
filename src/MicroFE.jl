@@ -15,6 +15,6 @@ export P0, P1, Field, FEFunction, interpolate!, freedofs, fixeddofs, dofrange
 export Cells, Interior, Boundary, assemble, assemble!, sparsity, linearize, linearize!, solve!
 export ∇, ε, curl, inside, outside, jump, avg
 
-include.(["mesh.jl", "refine.jl", "geometry.jl", "quadrature.jl", "shapes.jl", "spaces.jl", "assembly.jl", "solve.jl", "io.jl"])
+include.(["mesh.jl", "geometry.jl", "quadrature.jl", "shapes.jl", "spaces.jl", "refine.jl", "assembly.jl", "solve.jl", "io.jl"])
 
 end
