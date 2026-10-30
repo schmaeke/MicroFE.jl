@@ -304,14 +304,18 @@ dl(X, c) = vcat(map(t -> vcat(t...), nd(X, c))...)
     map(λ -> merge((; x = sum(λ .* xs), a.h), d isa Cells ? (; cell = i, tag = m.ctag[i]) : (; a.n, facet = i, tag = m.ftag[i])), λs)
 end
 
-# value of field Y with local coefficients u at barycentrics λ of a cell with geometry g; a leaf `(tag, u)` is seeded with
-# partials `tag` w.r.t. its local dofs
-ev(::Field, ::Zero, g, λ) = Zero()
-@inline function ev(::Field{K,C,G,L}, u, g, λ) where {K,C,G,L}
-    U = u isa Tuple ? map((i, x) -> ForwardDiff.Dual{typeof(u[1])}(x, ntuple(==(i), Val(L))), SVector{L}(1:L), u[2]) : u
-    M = SMatrix{C,L ÷ C}(U)
-    v = K < 1 ? shape(M * SA[1.0], M * zero(g.G[SOneTo(1), :])) : shape(M * λ, M * g.G)
-    C < 2 ? v[1] : v
+# value of field Y with local coefficients u at barycentrics λ of a cell with geometry g. A leaf `(tag, u)` is seeded with
+# partials `tag` w.r.t. its local dofs (`u === nothing`: zero coefficients); the partials are the basis values φ and
+# gradients ∇φ in the slots of their component, written directly (a product with one-hot seeds would multiply by zeros).
+@inline function ev(::Field{K,C,G,L,<:Mesh{D}}, u, g, λ) where {K,C,G,L,D}
+    u isa Zero && return u
+    w = u isa Tuple ? u[2] : u
+    φ, ∇φ = K < 1 ? (SA[1.0], zero(SMatrix{1,D})) : (λ, g.G)
+    M = SMatrix{C,L ÷ C}(something(w, zero(SVector{L})))
+    v, d = w === nothing ? (zero(SVector{C}), zero(SMatrix{C,D})) : K < 1 ? (M[:, 1], zero(SMatrix{C,D})) : (M * λ, M * g.G)
+    s(x, c, f) = u isa Tuple ? ForwardDiff.Dual{typeof(u[1])}(x, ntuple(i -> (i - 1) % C + 1 == c ? f((i - 1) ÷ C + 1) : 0.0, Val(L))) : x
+    r = shape(map(c -> s(v[c], c, k -> φ[k]), SVector{C}(1:C)), map(n -> s(d[n], (n - 1) % C + 1, k -> ∇φ[k, (n-1)÷C+1]), SMatrix{C,D}(1:C*D)))
+    C < 2 ? r[1] : r
 end
 
 # evaluated argument X from nested local coefficients U at the per-side barycentrics Λ
@@ -366,7 +370,7 @@ function loc!(A, b, f::F, args, it, Q = (A, b)) where {F}
     Gs = map((a, D) -> a isa FEFunction ? ga(something(a.u), D) : D, args, Ds)
     map(args, Ds, Gs, vals(args)) do a, D, G, q
         a isa FEFunction && a.u isa Some && map(fields(a.fields), D, G, vals(D)) do Y, t, h, j; map(t, h, vals(t)) do d, g, s
-            pass!(A, nothing, f, args, Ds, rp(Gs, rp(G, (nothing, g isa Zero ? 0.0d : g), j, s), q), it, (d, bo(a.fields, D, j, s)...), Y isa Field{-1} ? Q[1] : A)
+            pass!(A, nothing, f, args, Ds, rp(Gs, rp(G, (nothing, g isa Zero ? nothing : g), j, s), q), it, (d, bo(a.fields, D, j, s)...), Y isa Field{-1} ? Q[1] : A)
         end end
     end
     A === nothing || b !== nothing ? pass!(nothing, b, f, args, Ds, Gs, it, (), Q[2]) : 0.0
@@ -380,7 +384,7 @@ function pass!(A, b, f::F, args, Ds, Gs, (_, S, Λs, ws, ps), cols, Q) where {F}
     map(args, Ds) do X, D
         X isa FEFunction || map(fields(X), D, vals(D)) do Y, t, j; map(t, vals(t)) do d, s
             T = Y isa Field{-1} ? Q : something(A, b)
-            V = rp(ga(nothing, D), (TestTag(), 0.0d), j, s)
+            V = rp(ga(nothing, D), (TestTag(), nothing), j, s)
             y = reduce(+, map(@inline((Λ, x, w, p) -> w * value(@inline f(map((a, y) -> a isa FEFunction ? y : cv(X, V, S, Λ), args, x)..., p))), Λs, cs, ws, ps))
             y isa Zero || (A === nothing ? add!(T, d, SVector(y.partials.values)) : y.partials[1] isa ForwardDiff.Dual && add!(T, (d, bo(X, D, j, s)...), cols, y.partials))
         end end
