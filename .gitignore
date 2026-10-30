@@ -3,3 +3,4 @@ Manifest*.toml
 *.pvd
 .claude/
 examples/output/
+notes/
