@@ -153,6 +153,28 @@ writevtk("out", uh)                          # WriteVTK extension
 | `io.jl` | `readmesh(file; D)` | Linear simplices (gmsh types 1, 2, 4); any other element type in the top dimension raises an error. Lower-dimensional groups other than `d-1` are ignored. Without physical groups, all top-dimensional elements are used, untagged. `D` defaults to the number of leading coordinate axes that aren't identically zero (at least `d`). Tests generate meshes with the installed `gmsh` binary and skip when it is missing. |
 | `assembly.jl` | `assemble`, `assemble!`, `sparsity`, `linearize`, `linearize!` | Call integrands as `value(@inline f(args..., p))`, inlined at the call site, so unused gradient work is removed; without it Stokes runs about 3× slower. Skip entries whose result `isa Zero`. Rule degrees must be compile-time constants (`rule(Val(N), Val(p))`), so pass the `degree` keyword through a function barrier. On interior facets, `facetrule` points follow the inside cell's local vertex order: permute them to the outside cell's order by global vertex ids. Shapes are ForwardDiff duals with the outermost tag `ShapeTag`, and Jacobian duals nest inside them. Scattering into CSC starts with a search in the column; a precomputed scatter map is used only if the benchmarks need it. Threading runs over colours with OhMyThreads; one colour is a parallel region. |
 
+## Implemented internals (Phase 1, merged)
+
+Read the docstrings in the source files for details.
+
+- **mesh.jl**
+  - `mesh(x, cells; colors, gen, ctag, facettags, names)` is the typed core of `Mesh`. Passing `colors = false` keeps
+    each cell's vertex order as given (`refine` uses this).
+  - Vertices not used by any cell are dropped. In `fcolors`, boundary-facet colours come first, then interior ones.
+  - Helpers: `coords`, `facetverts`, `selectcells`, `selectfacets(m, sel; boundary)`, `mid(points)`.
+- **geometry.jl**
+  - `geometry(xs) -> (; G, vol, h)`.
+  - `facetgeometry(g, xs, k) -> (; n, vol, h)`. Its `vol` is the facet measure; don't shadow the cell volume with it.
+- **quadrature.jl**
+  - `rule(Val(N), Val(p)) -> (λs, ws)`; an `Int` degree works if it is a compile-time constant.
+  - `facetrule(Val(N), p, k)`.
+- **shapes.jl**
+  - `shape(val, grad)` builds a `ForwardDiff.Dual{ShapeTag}`, or an `SVector` of them for vector fields.
+  - Also: `Zero()`, `sides(a, b)`, and `value(r)`, which strips `ShapeTag` and keeps `Zero`.
+- **spaces.jl**
+  - `fields(X)` returns a tuple of fields.
+  - `ndofs(X)`, `offsets(X)` (one per field), `comps(field)`, `dofpoints(field)`.
+
 ## Refinement — Maubach bisection with Diening–Gehring–Storn initialisation
 
 Sources: Diening, Gehring, Storn, FoCM 26 (2026) 1193–1218 ("DGS"), and Maubach, SISC 16 (1995). PDF page numbers below
