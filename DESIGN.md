@@ -29,7 +29,7 @@ contract that turns out wrong is reported back, decided by the maintainers, and 
 **Out of scope** (user code, or another package)
 - Linear and nonlinear solvers, preconditioners and time integrators. We provide the building blocks: matrices,
   residuals, Jacobians, dof sets and block ranges.
-- Higher polynomial degrees, hanging nodes and distributed memory.
+- Hanging nodes and distributed memory. (Higher polynomial degrees are planned: see "Roadmap".)
 
 ## Data-oriented core
 
@@ -233,16 +233,45 @@ refer to DGS. The full spec, with page references, came out of the refinement re
 
 ## Tasks and phases
 
-**Queued for the assembly/performance pass** (after the scatter-map decision):
-- Block colouring for threaded locality.
-- The integrand cost at q2.
-- With `R` fields every item evaluates the extra (test leaf × trial leaf) pairs of `R`, which costs about 50 % on one
-  thread for P1–P1 Stokes (65 % for a Navier–Stokes `linearize!`); threaded scaling is unaffected.
-- Done in the assembly feature pass: the scatter map (variant B, `Pattern`), the global constant space `R`, the
-  default degree `2·deg + 2` for scalar integrals, `assemble(f, mesh; on)`, the same-mesh check, the integrand
-  errors, the `assemble!`/`linearize!` do-block methods, `sparsity` on boundary facets by default, and the
-  documentation text from the API-polish task.
-- Periodic conditions, through vertex identification in the mesh, then the golf pass.
+## Roadmap (decided 2026-10-30)
+
+1. **Performance pass**, two agents:
+   - **Kernel** (`assembly.jl` hot loops):
+     - recover the regression from the per-entry bilinearity check;
+     - prototype the jet-based kernel on P1 and adopt it if it is at least as fast and compiles faster. The jet kernel
+       differentiates the integrand per point with respect to value and gradient, then contracts with shape tables;
+       see `notes/hp-assessment.md` §6;
+     - block colouring for locality;
+     - the Poisson single-thread gap to Ferrite;
+     - the single-thread overhead of `R`.
+
+     Benchmarks run on an AMD Ryzen 9 9950X.
+   - **Construction** (`sparsity` and pattern building, `mesh.jl` construction, `geometry.jl` fixes):
+     - `sparsity` without sparse products: it currently takes 3.8 s and 11.7 GiB at 80k cells, and the target is a
+       peak of at most about 3× the final pattern;
+     - mesh construction speed;
+     - `facetgeometry` with an `Int8` index;
+     - an unrolled `diam`.
+2. **hp**, following `notes/hp-assessment.md` (maintainer decision: keep conforming bisection, no multi-level hp):
+   - **Phase 0:** finite-element work uses a sorted view of each cell's vertices by global id, which removes the facet
+     permutation.
+   - **Phase 1:** uniform p for CG and DG, with the hierarchical Jacobi-weighted barycentric basis (FKDN-type) and
+     positive quadrature for p ≥ 3.
+   - **Phase 3:** variable p with the minimum rule.
+   - **Phase 4:** hp-adaptivity helpers.
+3. **Coarsening** by merging bisection siblings, and `transfer` as a sparse prolongation matrix for user-built
+   multigrid.
+4. **Periodic conditions** through vertex identification in the mesh.
+5. **Golf pass.**
+
+Done in the assembly feature pass:
+- the scatter map (variant B, `Pattern`) and the global constant space `R`;
+- the default degree `2·deg + 2` for scalar integrals, and `assemble(f, mesh; on)`;
+- the same-mesh check, the integrand errors and the `assemble!`/`linearize!` do-block methods;
+- `sparsity` on boundary facets by default, and the documentation text from the API-polish task.
+
+**Known cost:** with `R` fields every item evaluates the extra (test leaf × trial leaf) pairs of `R`. On one thread
+that costs about 50 % for P1–P1 Stokes and 65 % for a Navier–Stokes `linearize!`; threaded scaling is unaffected.
 
 Soft token budgets are given in brackets; the score counts `src/` and `ext/`.
 
