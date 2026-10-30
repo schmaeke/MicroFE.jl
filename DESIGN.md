@@ -122,7 +122,7 @@ S = sparsity(X, X; on = (Cells(), Interior()))        # union pattern, zero valu
 assemble!(S, f, X, X; on = Interior())                # accumulate into an existing pattern (error if entry missing)
 linearize!(J, r, f, uh, X)
 solve!(uh, A, b; solver = \)                 # u_free = solver(A_ff, b_f - A_fc u_fixed), fixed values taken from uh
-writevtk("out", uh)                          # WriteVTK extension
+writevtk("out", mesh; u = uh, T = Th)        # WriteVTK extension; CG P1 → point data, P0 → cell data, DG P1 → per-cell points; multi-field uh → u1, u2, …
 ```
 
 **Integrand rules.**
