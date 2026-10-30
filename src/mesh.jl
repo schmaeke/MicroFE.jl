@@ -30,8 +30,8 @@ struct Mesh{D,N,T}
     ftag::Vector{Int32}
     cnames::Dict{String,Int32}
     fnames::Dict{String,Int32}
-    ccolors::Vector{Vector{Int32}}
-    fcolors::Vector{Vector{Int32}}
+    ccolors::Vector{Vector{Vector{Int32}}}
+    fcolors::Vector{Vector{Vector{Int32}}}
     gen::Vector{UInt8}
 end
 
@@ -96,16 +96,18 @@ function mesh(x::AbstractVector{SVector{D,T}}, c::AbstractVector{<:SVector{N}}; 
                        vcat((colour(findall(f -> (f[2] > 0) == b, fc), f -> [v for e in fc[f] if e > 0 for v in cs[e]], length(u)) for b in 0:1)...), gen[p])
 end
 
-# Greedy colouring of items `is`; item `i` touches the vertices `r(i)`, and items of one colour share no vertex. Each
-# item goes into the least-used admissible colour, which balances the colour sizes; a new colour opens only if none is
-# admissible. In tests this needs as few colours as first-fit greedy.
-function colour(is, r, n)
-    C, u = Vector{Int32}[], [BitSet() for _ in 1:n]
-    for i in is
-        w = r(i)
+# Greedy block colouring of the items `is`: a colour is a list of blocks of `B` consecutive items (consecutive in the
+# Morton order, so spatially compact), and blocks of one colour share no vertex (item `i` touches the vertices `r(i)`).
+# Threads process whole blocks, which keeps the gather and scatter of neighbouring items in cache. Each block goes into
+# the least-used admissible colour, which balances the colour sizes; a new colour opens only if none is admissible.
+const BLOCK = Ref(64)
+function colour(is, r, n, B = BLOCK[])
+    C, u = Vector{Vector{Int32}}[], [BitSet() for _ in 1:n]
+    for b in Iterators.partition(is, B)
+        w = unique(v for i in b for v in r(i))
         f = filter(c -> all(v -> c ∉ u[v], w), eachindex(C))
-        c = isempty(f) ? (push!(C, Int32[]); length(C)) : f[argmin(length.(C[f]))]
-        push!(C[c], i), foreach(v -> push!(u[v], c), w)
+        c = isempty(f) ? (push!(C, []); length(C)) : f[argmin(length.(C[f]))]
+        push!(C[c], b), foreach(v -> push!(u[v], c), w)
     end
     C
 end

@@ -7,10 +7,10 @@ faces(m, k) = unique(sort(c[findall(i -> isodd(b >> (i - 1)), eachindex(c))]) fo
 mid(xs) = sum(xs) / length(xs)
 vol(xs) = (J = reduce(hcat, xs[2:end] .- Ref(xs[1])); sqrt(abs(det(J' * J))) / factorial(length(xs) - 1))
 
-# colours partition the items, and items of one colour share no vertex
+# colours (lists of blocks of items) partition the items, and blocks of one colour share no vertex
 function validcolouring(cols, items, verts)
-    sort!(reduce(vcat, cols)) == sort(items) || return false
-    all(allunique(v for i in col for v in unique(verts(i))) for col in cols)
+    sort!(reduce(vcat, reduce(vcat, cols))) == sort(items) || return false
+    all(allunique(v for b in col for v in unique(v for i in b for v in verts(i))) for col in cols)
 end
 
 @testset "cubemesh d = $d" for d in 1:4

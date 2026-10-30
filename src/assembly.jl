@@ -233,11 +233,12 @@ fs(a) = a isa FEFunction ? a.fields : a
 msh(a) = fields(fs(a))[1].mesh
 vals(t) = ntuple(Val, Val(length(t)))
 
-# selection mask (`nothing`: all items) and item filter of domain d; colours of the domain as a view (boundary first)
+# selection mask (`nothing`: all items) and item filter of domain d; colours (lists of blocks) of the domain as a view
+# (boundary first)
 msk(m, d) = d.sel === nothing ? nothing : BitSet(d isa Cells ? selectcells(m, d.sel) : selectfacets(m, d.sel; boundary = d isa Boundary))
 keep(m, d, S, i) = (S === nothing || i in S) && (d isa Cells || (m.fcell[i][2] > 0) == (d isa Interior))
 function colours(m, d)
-    k = count(c -> m.fcell[c[1]][2] < 1, m.fcolors)
+    k = count(c -> m.fcell[c[1][1]][2] < 1, m.fcolors)
     d isa Cells ? m.ccolors : view(m.fcolors, d isa Boundary ? (1:k) : (k+1:length(m.fcolors)))
 end
 
@@ -281,7 +282,8 @@ struct TestTag end
 ≺(::Type{Nothing}, ::Type{TestTag}) = true
 ≺(::Type{TestTag}, ::Type{Nothing}) = false
 
-# sum over the selected items of the domain of mesh m: serially in mesh order, or threaded colour by colour
+# sum over the selected items of the domain of mesh m: serially in mesh order, or threaded colour by colour, each task
+# taking a contiguous share of the colour's blocks
 function run!(A, b, f::F, args, d, p, m = msh(args[1])) where {F}
     all(a -> all(Y -> Y.mesh === m, fields(fs(a))), args) || error("all arguments of a form must live on the same mesh")
     S, s, I, n = msk(m, d), 0.0, eachindex(d isa Cells ? m.cells : m.fcell), Threads.nthreads()
@@ -289,6 +291,9 @@ function run!(A, b, f::F, args, d, p, m = msh(args[1])) where {F}
     M = A isa Pattern && (J = A.maps[d isa Cells ? 1 : d isa Boundary ? 2 : 3];
         (A.matrix, map(fs, filter(a -> !(a isa FEFunction) || a.u isa Some, args)) === A.spaces ? J[1] : Int32[], J[2:3]...))
     g(Q) = i -> keep(m, d, S, i) ? (P = M isa Tuple ? (M..., i) : A; loc!(P, b, f, args, item(m, d, i, p), something(Q, (P, b)))) : 0.0
+    # matrix forms must be bilinear: on the first item, the vector form with a zero trial function must vanish
+    A === nothing || b !== nothing || (i = findfirst(i -> keep(m, d, S, i), I)) === nothing ||
+        loc!(nothing, Chk(), f, map(a -> a isa FEFunction && a.u isa Some ? FEFunction(a.fields, Chk()) : a, args), item(m, d, i, p))
     n < 2 && return sum(g(nothing), I; init = 0.0)
     # Entries that every item writes to (see loc!) are summed by each task in its own dense windows over the rows r and
     # columns c of the R fields, and added after the colours.
@@ -296,7 +301,7 @@ function run!(A, b, f::F, args, d, p, m = msh(args[1])) where {F}
     W = [(w(r, c), w(r)) for _ in 1:n]
     for k in colours(m, d)
         h = OhMyThreads.chunks(k; n)
-        s += OhMyThreads.tmapreduce(t -> sum(g(W[t]), h[t]; init = 0.0), +, 1:length(h))
+        s += OhMyThreads.tmapreduce(t -> sum(e -> sum(g(W[t]), e; init = 0.0), h[t]; init = 0.0), +, 1:length(h))
     end
     for ((U,), (V,)) in W
         b === nothing || (b[r] .+= V)
@@ -315,14 +320,14 @@ function loc!(A, b, f::F, args, it, Q = (A, b)) where {F}
     Gs = map((a, D) -> a isa FEFunction ? ga(something(a.u), D) : D, args, Ds)
     map(args, Ds, Gs, vals(args)) do a, D, G, q
         a isa FEFunction && a.u isa Some && map(fields(a.fields), D, G, vals(D)) do Y, t, h, j; map(t, h, vals(t)) do d, g, s
-            pass!(A, nothing, f, args, Ds, rp(Gs, rp(G, (nothing, g isa Zero ? 0.0d : g), j, s), q), it, (d, bo(a.fields, D, j, s)..., g isa Zero), Y isa Field{-1} ? Q[1] : A)
+            pass!(A, nothing, f, args, Ds, rp(Gs, rp(G, (nothing, g isa Zero ? 0.0d : g), j, s), q), it, (d, bo(a.fields, D, j, s)...), Y isa Field{-1} ? Q[1] : A)
         end end
     end
     A === nothing || b !== nothing ? pass!(nothing, b, f, args, Ds, Gs, it, (), Q[2]) : 0.0
 end
 
-# one evaluation of the local 1-form (or 0-form) per test leaf, added to b, or its partials to the columns `cols` of A
-# (cols[end]: bilinear, the trial leaf is zero); test leaves of R fields write to Q
+# one evaluation of the local 1-form (or 0-form) per test leaf, added to b, or its partials to the columns `cols` of A;
+# test leaves of R fields write to Q
 function pass!(A, b, f::F, args, Ds, Gs, (_, S, Λs, ws, ps), cols, Q) where {F}
     cs = map(Λ -> map((a, G) -> a isa FEFunction ? cv(a.fields, G, S, Λ) : nothing, args, Gs), Λs)
     all(a -> a isa FEFunction, args) && return sum(map((x, w, p) -> w * value(@inline f(x..., p)), cs, ws, ps))
@@ -331,9 +336,7 @@ function pass!(A, b, f::F, args, Ds, Gs, (_, S, Λs, ws, ps), cols, Q) where {F}
             T = Y isa Field{-1} ? Q : something(A, b)
             V = rp(ga(nothing, D), (TestTag(), 0.0d), j, s)
             y = reduce(+, map(@inline((Λ, x, w, p) -> w * value(@inline f(map((a, y) -> a isa FEFunction ? y : cv(X, V, S, Λ), args, x)..., p))), Λs, cs, ws, ps))
-            y isa Zero || (A === nothing ? add!(T, d, SVector(y.partials.values)) : (cols[end] && !all(iszero ∘ ForwardDiff.value, y.partials.values) &&
-                error("the integrand of a matrix form has a term without the trial argument (assemble it as a vector), or a nonlinear one (use linearize)");
-                y.partials[1] isa ForwardDiff.Dual && add!(T, (d, bo(X, D, j, s)...), cols, y.partials)))
+            y isa Zero || (A === nothing ? add!(T, d, SVector(y.partials.values)) : y.partials[1] isa ForwardDiff.Dual && add!(T, (d, bo(X, D, j, s)...), cols, y.partials))
         end end
     end
     0.0
@@ -342,8 +345,11 @@ end
 # a window: zeros over the ranges x, and the offsets of their indices
 w(x...) = (zeros(length.(x)...), (first.(x) .- 1)...)
 
-# b[d] += v, also into a window (a, o) of b
+# b[d] += v, also into a window (a, o) of b; `Chk()` checks that v is zero (and, as coefficients, gives zeros)
 add!(b, d, v) = b[d] += v
+struct Chk end
+add!(::Chk, d, v) = iszero(v) || error("the integrand of a matrix form has a term without the trial argument (assemble it as a vector), or a nonlinear one (use linearize)")
+getindex(::Chk, d) = 0.0d
 add!((a, o)::Tuple{Vector{Float64},Int}, d, v) = a[d .- o] += v
 
 # first basis function (from 0) of leaf (j, s) of X with nested dofs D in the item order of a Pattern map, and its components
