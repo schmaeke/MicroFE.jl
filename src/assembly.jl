@@ -309,12 +309,11 @@ end
 # gradients ∇φ in the slots of their component, written directly (a product with one-hot seeds would multiply by zeros).
 @inline function ev(::Field{K,C,G,L,<:Mesh{D}}, u, g, λ) where {K,C,G,L,D}
     u isa Zero && return u
-    w = u isa Tuple ? u[2] : u
-    φ, ∇φ = K < 1 ? (SA[1.0], zero(SMatrix{1,D})) : (λ, g.G)
-    M = SMatrix{C,L ÷ C}(something(w, zero(SVector{L})))
-    v, d = w === nothing ? (zero(SVector{C}), zero(SMatrix{C,D})) : K < 1 ? (M[:, 1], zero(SMatrix{C,D})) : (M * λ, M * g.G)
-    s(x, c, f) = u isa Tuple ? ForwardDiff.Dual{typeof(u[1])}(x, ntuple(i -> (i - 1) % C + 1 == c ? f((i - 1) ÷ C + 1) : 0.0, Val(L))) : x
-    r = shape(map(c -> s(v[c], c, k -> φ[k]), SVector{C}(1:C)), map(n -> s(d[n], (n - 1) % C + 1, k -> ∇φ[k, (n-1)÷C+1]), SMatrix{C,D}(1:C*D)))
+    w, φ, ∇φ = u isa Tuple ? u[2] : u, K < 1 ? SA[1.0] : λ, K < 1 ? zero(SMatrix{1,D}) : g.G
+    v, d = w === nothing ? (zero(SVector{C}), zero(SMatrix{C,D})) : (SMatrix{C,L ÷ C}(w) * φ, SMatrix{C,L ÷ C}(w) * ∇φ)
+    # value or gradient entry n (component (n - 1) % C + 1) with the partials f(k) of basis function k in its slots
+    s(x, n, f) = u isa Tuple ? ForwardDiff.Dual{typeof(u[1])}(x, ntuple(i -> (i - n) % C == 0 ? f((i - 1) ÷ C + 1) : 0.0, Val(L))) : x
+    r = shape(map((x, n) -> s(x, n, k -> φ[k]), v, SVector{C}(1:C)), map((x, n) -> s(x, n, k -> ∇φ[k, (n-1)÷C+1]), d, SMatrix{C,D}(1:C*D)))
     C < 2 ? r[1] : r
 end
 
