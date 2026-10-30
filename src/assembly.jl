@@ -156,35 +156,81 @@ The positions take one `Int32` per pair of test and trial basis functions (not p
 per cell and facet. Fields of type [`R`](@ref P0) give dense rows and columns.
 """
 function sparsity(trial, test; on = (Cells(), Interior(), Boundary()))
-    A, m = pat(trial, test, on), msh(test)
-    Pattern(A, (trial, test), map((Cells, Boundary, Interior)) do K
-        I, R = zeros(Int32, any(d -> d isa K, on) * length(K == Cells ? m.cells : m.fcell)), Int32[]
-        foreach(d -> d isa K && rel!(I, R, A, m, d, msk(m, d), trial, test), on)
-        I, R, length(fb(test, (K == Interior ? (1, 1) : (1,))))
+    m = msh(test)
+    n(X, d) = length(fb(X, d isa Interior ? (1, 1) : (1,)))
+    Is = items(m, on, d -> n(trial, d) * n(test, d))
+    A = pat(trial, test, on, Is)
+    # the map of each kind: for each item, the position in its column of every (trial, test) pair of first components,
+    # found by walking the column along the sorted test dofs; in long columns (such as the dense ones of R fields) by binary
+    # search between the bounds that the distinct sorted rows 1:size(A, 1) imply (one position in a full column)
+    Pattern(A, (trial, test), map(Is, kinds) do I, d
+        R, k, a = zeros(Int32, count(>(0), I) * n(trial, d) * n(test, d)), A.colptr, A.rowval
+        for i in eachindex(I)
+            I[i] < 1 && continue
+            r = fb(test, cl(m, d, i))
+            P = sortperm(r)
+            for (u, j) in pairs(fb(trial, cl(m, d, i)))
+                l = k[j]
+                for v in P
+                    k[j+1] - k[j] > 99 && (l = searchsortedfirst(a, r[v], max(l, k[j+1] - 1 - size(A, 1) + r[v]), min(k[j+1] - 1, k[j] + r[v] - 1), Base.Order.Forward))
+                    @inbounds while a[l] < r[v]
+                        l += 1
+                    end
+                    R[I[i] + v - 1 + length(r) * (u - 1)] = l - k[j]
+                end
+            end
+        end
+        I, R, n(test, d)
     end)
 end
 
-# the map of domain d: positions of all local entries of each item not mapped yet, indexed by first basis components
-function rel!(I, R, A, m, d, S, trial, test)
-    for i in eachindex(I)
-        I[i] < 1 && keep(m, d, S, i) || continue
-        I[i], c = length(R) + 1, cl(m, d, i)
-        r = fb(test, c)
-        append!(R, searchsortedfirst(view(A.rowval, nzrange(A, j)), q) - 1 for j in fb(trial, c) for q in r)
+# Items of each kind (cells, boundary facets, interior facets) in the domains `on`: item → index of its first entry in
+# the map (0: in no domain), numbered domain by domain in item order, with `n(kind)` entries per item.
+const kinds = (Cells(), Boundary(), Interior())
+items(m, on, n = _ -> 1) = map(kinds) do k
+    K, s = typeof(k).name.wrapper, n(k)
+    I = zeros(Int32, any(d -> d isa K, on) * length(k isa Cells ? m.cells : m.fcell))
+    foldl(on; init = 0) do l, d
+        d isa K && (S = msk(m, d); for i in eachindex(I)
+            I[i] < 1 && keep(m, d, S, i) && (I[i] = l + 1; l += s)
+        end)
+        l
     end
+    I
 end
 
 # global dofs of the first component of each basis function on item cells c, in local item order
-fb(X, c) = [t[k] for (Y, u) in zip(fields(X), nd(X, c)) for t in u for k in 1:comps(Y):length(t)]
+fb(X, c) = vcat(map((Y, u) -> vcat(map(t -> fd(Y, t), u)...), fields(X), nd(X, c))...)
+fd(::Field{K,C,G,L}, t) where {K,C,G,L} = t[SVector{L ÷ C}(1:C:L)]
 
-# plain union pattern of trial and test on the domains `on`
-function pat(trial, test, on)
-    m = msh(test)
-    E = [cl(m, d, i) for d in on for S in (msk(m, d),) for i in eachindex(d isa Cells ? m.cells : m.fcell) if keep(m, d, S, i)]
-    inc(X) = sparse([k for (k, e) in pairs(E) for _ in dl(X, e)], [j for e in E for j in dl(X, e)], 1.0, length(E), ndofs(X))
-    A = inc(test)' * inc(trial)
-    fill!(A.nzval, 0)
-    A
+# Plain union pattern of trial (columns) and test (rows) on the domains `on`: the items as cell pairs (second 0 for one
+# cell); for each trial basis function (first component), the items containing it, counted at p[j+2], then filled from
+# p[j+1]; its column holds their test dofs, marked once in `w` and sorted, and is repeated for its other components.
+function pat(trial, test, on, Is = items(msh(test), on))
+    m, nc = msh(test), ndofs(trial)
+    E = reduce(vcat, map((I, d) -> [SVector{2,Int32}(d isa Cells ? (i, 0) : m.fcell[i]) for i in eachindex(I) if I[i] > 0], Is, kinds))
+    p, w, R, k = zeros(Int, nc + 2), zeros(Int, ndofs(test)), Int32[], ones(Int, nc + 1)
+    g(f) = for (t, e) in pairs(E), c in e
+        c > 0 && foreach(j -> f(j, t), fb(trial, (c,)))
+    end
+    g((j, _) -> p[j+2] += 1)
+    T = Vector{Int32}(undef, cumsum!(p, p)[end])
+    g((j, t) -> T[p[j+1] += 1] = t)
+    foreach(fields(trial), offsets(trial)) do Y, o
+        for j in o+1:comps(Y):o+Y.n
+            for t in view(T, p[j]+1:p[j+1]), c in E[t]
+                c > 0 && for q in dl(test, (c,))
+                    w[q] == j || (w[q] = j; push!(R, q))
+                end
+            end
+            sort!(view(R, k[j]:length(R)))
+            for i in j:j+comps(Y)-1
+                i > j && foreach(q -> push!(R, R[q]), k[j]:k[j+1]-1)
+                k[i+1] = length(R) + 1
+            end
+        end
+    end
+    SparseMatrixCSC(ndofs(test), nc, k, Int.(R), zeros(length(R)))
 end
 
 """
@@ -245,7 +291,7 @@ end
 # cells of item i (one per side), nested and flat global dofs of X on them
 cl(m, d, i) = d isa Cells ? (i,) : d isa Interior ? Tuple(m.fcell[i]) : (m.fcell[i][1],)
 nd(X, c) = map((Y, o) -> map(e -> o .+ Y.dofs[e], c), fields(X), offsets(X))
-dl(X, c) = [j for t in nd(X, c) for s in t for j in s]
+dl(X, c) = vcat(map(t -> vcat(t...), nd(X, c))...)
 
 # item data: cells, sides (geometry, barycentric map from the first side), per point barycentrics per side, weights, records
 @inline function item(m::Mesh{D,N}, d, i, p) where {D,N}

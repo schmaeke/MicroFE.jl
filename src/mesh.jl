@@ -74,14 +74,16 @@ function mesh(x::AbstractVector{SVector{D,T}}, c::AbstractVector{<:SVector{N}}; 
               colors = nothing, gen = zeros(length(c))) where {D,T,N}
     # Morton key of a point in the bounding box of the used vertices, 60 bits in total
     lo, hi = (reduce((a, b) -> f.(a, b), (x[v] for e in c for v in e)) for f in (min, max))
-    key(p) = (q = floor.(Int, (p - lo) ./ (hi - lo .+ 1e-300) * 2^(60 ÷ D)); sum(q[b % D + 1] >> (b ÷ D) % 2 * 2^b for b in 0:59))
+    key(p) = (q = floor.(Int, (p - lo) ./ (hi - lo .+ 1e-300) * 2^(60 ÷ D)); sum(ntuple(b -> (q[(b - 1) % D + 1] >> ((b - 1) ÷ D) & 1) << (b - 1), Val(60))))
     p = sortperm([key(sum(x[e]) / N) for e in c])
     # vertices numbered by first use
-    u, nv = unique(v for e in c[p] for v in e), zeros(Int32, length(x))
-    nv[u] = eachindex(u)
+    u, nv = Int[], zeros(Int32, length(x))
+    for e in c[p], v in e
+        nv[v] < 1 && (push!(u, v); nv[v] = length(u))
+    end
     cs = sorted([SVector{N,Int32}(nv[e]) for e in c[p]], colors, u)
     # facets by sorted vertex keys
-    F, fc, fl = Dict{SVector{N - 1,Int32},Int32}(), SVector{2,Int32}[], SVector{2,Int8}[]
+    F, fc, fl = sizehint!(Dict{SVector{N - 1,Int32},Int32}(), N * length(c)), SVector{2,Int32}[], SVector{2,Int8}[]
     for e in eachindex(cs), k in 1:N
         f = get!(F, sort(deleteat(cs[e], k)), length(F) + 1)
         f > length(fc) ? (push!(fc, SA[e, 0]); push!(fl, SA[k, 0])) :
