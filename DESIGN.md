@@ -1,0 +1,175 @@
+# MicroFE.jl — design and contracts
+
+This document is the contract between implementation tasks. Agents implement against it and do not change it; a
+contract that turns out wrong is reported back, decided by the maintainers, and then updated here.
+
+## Scope
+
+**In scope**
+- Conforming simplicial meshes of any topological dimension `d = N-1` embedded in `ℝ^D`, `D ≥ d ≥ 1`. This includes
+  surface meshes.
+- Spaces: `P0` (always DG) and `P1` (CG or DG). Each field has `C` components, and fields combine into multi-field
+  tuples. Each field picks CG or DG independently.
+- Forms integrate over cells, interior facets and boundary facets. They take 0, 1 or 2 basis arguments, giving a
+  scalar, a vector or a sparse matrix.
+- Nonlinear forms: residuals plus exact Jacobians, computed with ForwardDiff on element dofs.
+- Coefficients: `FEFunction`s (current or old states, other fields) and plain Julia functions of `x`.
+- Strong Dirichlet conditions (CG only) through fixed dofs. Weak conditions are written by the user as boundary forms.
+- Periodic conditions: CG dof identification (phase 3).
+- Meshes: Kuhn triangulation of boxes (any `d`) and Gmsh import (extension), with physical groups mapped to tags.
+- Local, conforming refinement without hanging nodes, using bisection. One code path serves every conforming input
+  mesh in every dimension. Fields transfer from parent to children.
+- VTK output (extension, `d ≤ 3`).
+- Shared-memory threading of all assembly.
+
+**Out of scope** (user code, or another package)
+- Linear and nonlinear solvers, preconditioners and time integrators. We provide the building blocks: matrices,
+  residuals, Jacobians, dof sets and block ranges.
+- Higher polynomial degrees, hanging nodes and distributed memory.
+
+## Data-oriented core
+
+The core is data-oriented: flat arrays, `Int32` indices and static sizes in type parameters. There are no per-element
+objects, no abstract-typed fields and no dictionaries in hot paths. User-facing objects (`Mesh`, `Field`,
+`FEFunction`) are thin structs over those arrays.
+
+- Element geometry is **recomputed** from the vertex coordinates, never stored. P1 assembly is memory-bound, and the
+  roughly 100 flops of a small `StaticArrays` inverse are cheaper than streaming stored Jacobians.
+- Mesh construction may renumber vertices and cells along a space-filling curve for locality, carrying tags along.
+  Users never rely on input numbering.
+- Thread safety comes from colouring, computed once per mesh. Two items in one colour never write the same global
+  entry. There are no locks and no atomics, unless a benchmark proves otherwise.
+- All element-level data uses `SVector`/`SMatrix` with sizes known at compile time: `D`, `N`, components `C` and local
+  dofs `L`.
+
+## Types (shared contract, defined in the skeleton)
+
+```julia
+struct Mesh{D,N,T}                      # src/mesh.jl
+    x::Vector{SVector{D,T}}             # vertex coordinates
+    cells::Vector{SVector{N,Int32}}     # cell → vertices; vertex order is significant for refinement
+    ctag::Vector{Int32}                 # cell tag, 0 = untagged
+    fcell::Vector{SVector{2,Int32}}     # facet → adjacent cells; second entry 0 on the boundary
+    floc::Vector{SVector{2,Int8}}       # facet → local index in each adjacent cell (local vertex opposite the facet)
+    ftag::Vector{Int32}                 # facet tag, 0 = untagged / interior
+    names::Dict{String,Int32}           # physical group name → tag
+    ccolors::Vector{Vector{Int32}}      # cell colouring: cells of one colour share no vertex
+    fcolors::Vector{Vector{Int32}}      # facet colouring: facets of one colour share no vertex of their adjacent cells
+end
+struct P{K} end; const P0 = P{0}(); const P1 = P{1}()
+struct Field{K,C,DG,L,M<:Mesh}           # src/spaces.jl; L = (K == 0 ? 1 : N) * C local dofs
+    mesh::M
+    dofs::Vector{SVector{L,Int32}}      # cell → field-local dofs; local order: component fastest, then vertex
+    n::Int                              # number of dofs of this field
+    fixed::Vector{Int32}                # sorted field-local Dirichlet dofs
+end
+struct FEFunction{F,V}                  # F: Field or tuple of Fields, V: coefficient vector over all fields
+    fields::F
+    u::V
+end
+struct Cells{S}    sel::S end           # domains; sel: nothing | tag | name | predicate on the centroid
+struct Interior    end
+struct Boundary{S} sel::S end
+```
+
+The refinement algorithm may need per-cell or per-vertex state, such as a generation or vertex colours. That state
+will be added to `Mesh` as a contract change once the algorithm is fixed (see Refinement).
+
+**Global dof numbering.** Fields in a tuple are numbered one after another in tuple order, so the global dof is
+`offset[f] + local`. CG `P1` has one dof block per vertex. DG has one block per cell and basis function. Components are
+interleaved, component fastest. Fixed dofs are part of the numbering. `freedofs`, `fixeddofs` and `dofrange(X, f)`
+expose the partition and the field blocks for block solvers.
+
+## Public API (exports)
+
+```julia
+mesh = cubemesh(0:0.1:1, 0:0.1:1, 0:0.1:1)   # Kuhn triangulation, any number of ranges; boundary tags "x-", "x+", "y-", …
+mesh = readmesh("file.msh")                  # Gmsh extension: file or current gmsh model; physical groups → tags/names
+mesh, map = refine(mesh, marked)             # marked: cell indices, Bool vector, or predicate on centroids; conforming
+vh = transfer(uh, map)                       # P1: midpoint averaging; P0: copy to children
+u = Field(mesh, P1, 3; dirichlet = ["wall", "sym" => 2, x -> x[1] ≈ 0])  # selector or selector => component(s)
+p = Field(mesh, P0)                          # P0 is DG; Field(mesh, P1; dg = true) for DG-P1
+X = (u, p); uh = FEFunction(X)               # zero coefficients; FEFunction(X, vec) wraps an existing vector
+interpolate!(uh, x -> (SA[0, 0, 1], 0.0))    # nodal interpolation (P0: centroid); one function per field via tuple
+A = assemble(X, X) do (u, p), (v, q), (; x)  # arity 2: trial first, test second; rows = test dofs
+    2μ * ε(u) ⋅ ε(v) - p * div(v) - q * div(u)
+end
+b = assemble(X; on = Boundary("load")) do (v, q), (; x, n); v ⋅ n end
+r = assemble(uh, X) do (u, p), (v, q), _; … end       # FEFunction arguments are evaluated coefficients
+J, r = linearize(uh, X) do (u, p), (v, q), _; … end   # r_i = ∫ f(u_h, ψ_i); J = ∂r/∂u (ForwardDiff); facets too
+e = assemble(uh) do u, (; x); (u - uex(x))^2 end      # arity 0: scalar
+S = sparsity(X, X; on = (Cells(), Interior()))        # union pattern, zero values
+assemble!(S, f, X, X; on = Interior())                # accumulate into an existing pattern (error if entry missing)
+linearize!(J, r, f, uh, X)
+solve!(uh, A, b; solver = \)                 # u_free = solver(A_ff, b_f - A_fc u_fixed), fixed values taken from uh
+writevtk("out", uh)                          # WriteVTK extension
+```
+
+**Integrand rules.**
+- `f(args..., p)`: one evaluated argument per positional argument of `assemble`, plus a point record `p`. For cells
+  `p = (; x, h, cell, tag)`; for facets it is `(; x, h, n, facet, tag)`.
+  - `h` is the cell diameter on cells and the facet diameter on facets.
+  - `n` is the unit normal, pointing outward on the boundary and from `inside` to `outside` on interior facets.
+- A basis argument (a `Field` or a tuple of `Field`s) evaluates to shape functions. A coefficient argument (a
+  `FEFunction`) evaluates to its values. Either behaves like its **value** in arithmetic (scalar or `SVector`).
+  `∇`, `div`, `ε`, `curl` (D ∈ 2, 3) give derivatives. Arbitrary Julia functions of coefficients work, e.g.
+  `exp(T)` or `norm(ε(u))`.
+- On interior facets an argument is two-sided. Plain arithmetic on it is an error; use `inside(u)`, `outside(u)`,
+  `jump(u) = inside(u) - outside(u)` and `avg(u)`. On boundary facets arguments are one-sided.
+- `degree` defaults to the sum of the polynomial degrees of all arguments. Raise it for non-polynomial coefficients.
+- In multi-field forms, inactive fields are passed as the singleton `Zero()`. The compiler removes those terms, so one
+  kernel serves any combination of fields.
+- Integrands run inside threaded loops. They must not call BLAS or other multithreaded code. This is documented on
+  `assemble`.
+
+## Internal contracts (between tasks)
+
+| File | Provides | Notes |
+|---|---|---|
+| `geometry.jl` | `geometry(xs::SVector{N,SVector{D}}) -> (; G, vol, h)` | `G::SMatrix{N,D}` holds the rows `∇λ_k`, computed as `J⁺ = (JᵀJ)⁻¹Jᵀ`, `∇λ₁ = -Σ`. `vol = √det(JᵀJ)/d!`. The facet opposite `k` has outward normal `-∇λ_k/‖∇λ_k‖` and measure `d·vol·‖∇λ_k‖`. Works for `d < D`. |
+| `quadrature.jl` | `rule(Val(N), degree) -> (λs::SVector{Q,SVector{N}}, ws::SVector{Q})` | Barycentric points, weights sum to 1. These are compile-time constants (P1 values are the barycentric coordinates themselves). Facet rules come from `rule(Val(N-1), q)` with a zero inserted at the local index. |
+| `shapes.jl` | `shape(val, grad)`, `Zero()`, two-sided `sides(a, b)`; `∇ div ε curl inside outside jump avg`, `value` | The representation is the agent's choice (an explicit struct or ForwardDiff duals), gated by the allocation and benchmark tests. A result of `Zero` means the entry is skipped. |
+| `spaces.jl` | `Field`, `FEFunction`, `ndofs`, `offsets(X)`, `freedofs`, `fixeddofs`, `dofrange`, `interpolate!`, `dofpoints` | Dirichlet selectors: a facet tag name or number (vertices of those boundary facets) or a predicate on dof points. Requesting `dirichlet` on a DG field is an error. |
+| `assembly.jl` | `assemble`, `assemble!`, `sparsity`, `linearize`, `linearize!` | Scattering into CSC starts with a search in the column; a precomputed scatter map is used only if the benchmarks need it. Threading runs over colours with OhMyThreads; one colour is a parallel region. |
+
+## Refinement — algorithm decision pending verification
+
+Requirements: one code path for every conforming input mesh in every dimension. The result must stay conforming,
+refinement must terminate, and repeated refinement must stay shape-regular, ideally with closure estimates for adaptive
+finite element methods.
+
+| Candidate | Fits "any mesh, one path" | Theory | Source status |
+|---|---|---|---|
+| Diening–Gehring–Storn: newest-vertex/Maubach bisection initialised by a vertex colouring | yes | shape-regular, closure estimate | not in the library; claim from memory, **must verify** |
+| Stevenson 2008: uniform initial subdivision, then Maubach | yes, but changes the initial mesh | full | not in the library |
+| Rivara longest-edge bisection | yes, trivially (recursion along longer edges terminates) | shape regularity proven in 2D only | used by FEniCS, `Logg:2012aa` p. 362 |
+
+The preferred candidate is Diening–Gehring–Storn, once the paper confirms it. The fallback is Rivara.
+
+## Tasks and phases
+
+Soft token budgets are given in brackets; the score counts `src/` and `ext/`.
+
+- **Phase 1 (parallel):**
+  - T1 `mesh.jl`: struct, topology, colouring, ordering, `cubemesh` (~900)
+  - T2 `geometry.jl` + `quadrature.jl` (~300)
+  - T3 `shapes.jl` (~700)
+  - T4 `spaces.jl` (~700)
+- **Phase 2:**
+  - T5 `assembly.jl`: sequential first, then threaded (~1200)
+  - T6 `linearize` (~300)
+  - T7 `refine.jl` + `transfer`, after the algorithm decision (~800)
+- **Phase 3 (parallel):**
+  - T8 `solve.jl` + periodic (~300)
+  - T9 extensions: Gmsh, VTK (~400)
+  - T10 verification suite: manufactured-solution convergence for CG/DG Poisson in d = 1…4, elasticity, stabilised
+    P1–P1 Stokes, Newton for p-Laplace, Laplace–Beltrami on a surface, refinement conformity
+  - T11 `bench/`: Ferrite reference for 3D Poisson and elasticity, thread scaling
+
+## Acceptance gates (every task)
+
+- All tests pass and the new code has tests.
+- `@inferred` holds on public entry points, and `@allocated == 0` for element kernels and `assemble!`.
+- Benchmarks (from phase 2): P1 assembly at least as fast as Ferrite. Threaded assembly reaches ≥ 70 % parallel
+  efficiency at the machine's core count.
+- Golf score delta reported, within or justified against the budget.

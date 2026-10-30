@@ -1,0 +1,20 @@
+"""
+    MicroFE
+
+Compact finite elements on simplices of any dimension: `P0`/`P1` fields, CG or DG per field, multi-component and
+multi-field forms, nonlinear residuals with exact Jacobians, conforming local refinement and threaded assembly.
+See `DESIGN.md` for the architecture.
+"""
+module MicroFE
+
+using LinearAlgebra, SparseArrays, StaticArrays
+import ForwardDiff, GrundmannMoeller, OhMyThreads
+
+export Mesh, cubemesh, readmesh, refine, transfer, writevtk
+export P0, P1, Field, FEFunction, interpolate!, freedofs, fixeddofs, dofrange
+export Cells, Interior, Boundary, assemble, assemble!, sparsity, linearize, linearize!, solve!
+export ∇, ε, curl, inside, outside, jump, avg
+
+include.(["mesh.jl", "refine.jl", "geometry.jl", "quadrature.jl", "shapes.jl", "spaces.jl", "assembly.jl", "solve.jl", "io.jl"])
+
+end
