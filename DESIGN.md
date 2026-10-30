@@ -41,7 +41,8 @@ objects, no abstract-typed fields and no dictionaries in hot paths. User-facing 
   roughly 100 flops of a small `StaticArrays` inverse are cheaper than streaming stored Jacobians.
 - Mesh construction may renumber vertices and cells along a space-filling curve for locality, carrying tags along.
   Users never rely on input numbering.
-- Thread safety comes from colouring, computed once per mesh. Two items in one colour never write the same global
+- Thread safety comes from colouring, computed once per mesh. A colour is a list of blocks of consecutive items (in the
+  space-filling-curve order, so each block is spatially compact), and two blocks in one colour never write the same global
   entry. There are no locks and no atomics, unless a benchmark proves otherwise.
 - All element-level data uses `SVector`/`SMatrix` with sizes known at compile time: `D`, `N`, components `C` and local
   dofs `L`.
@@ -58,8 +59,8 @@ struct Mesh{D,N,T}                      # src/mesh.jl
     ftag::Vector{Int32}                 # facet tag, 0 = untagged / interior
     cnames::Dict{String,Int32}          # physical group name → cell tag
     fnames::Dict{String,Int32}          # physical group name → facet tag (numbered independently of cell tags, as in Gmsh)
-    ccolors::Vector{Vector{Int32}}      # cell colouring: cells of one colour share no vertex
-    fcolors::Vector{Vector{Int32}}      # facet colouring: facets of one colour share no vertex of their adjacent cells
+    ccolors::Vector{Vector{Vector{Int32}}}  # cell colouring: colour → blocks → cells; blocks of one colour share no vertex
+    fcolors::Vector{Vector{Vector{Int32}}}  # facet colouring: blocks of one colour share no vertex of their adjacent cells
     gen::Vector{UInt8}                  # bisections per cell (refinement state; 0 for constructed meshes)
 end
 struct P{K} end; const P0 = P{0}(); const P1 = P{1}(); const R = P{-1}()   # R: global constants
@@ -183,7 +184,7 @@ writevtk("out", mesh; u = uh[1], p = uh[2])  # named fields of a multi-field fun
 | `shapes.jl` | `shape(val, grad)`, `Zero()`, two-sided `sides(a, b)`; `∇ div ε curl inside outside jump avg`, `value` | The representation is the agent's choice (an explicit struct or ForwardDiff duals), gated by the allocation and benchmark tests. A result of `Zero` means the entry is skipped. |
 | `spaces.jl` | `Field`, `FEFunction`, `ndofs`, `offsets(X)`, `freedofs`, `fixeddofs`, `dofrange`, `interpolate!`, `dofpoints` | Dirichlet selectors: a facet tag name or number (vertices of those boundary facets) or a predicate on dof points. Requesting `dirichlet` on a DG or `R` field is an error. |
 | `io.jl` | `readmesh(file; D)` | Linear simplices (gmsh types 1, 2, 4); any other element type in the top dimension raises an error. Lower-dimensional groups other than `d-1` are ignored. Without physical groups, all top-dimensional elements are used, untagged. `D` defaults to the number of leading coordinate axes that aren't identically zero (at least `d`). Tests generate meshes with the installed `gmsh` binary and skip when it is missing. |
-| `assembly.jl` | `assemble`, `assemble!`, `sparsity`, `linearize`, `linearize!` | Call integrands as `value(@inline f(args..., p))`, inlined at the call site, so unused gradient work is removed; without it Stokes runs about 3× slower. Skip entries whose result `isa Zero`. Rule degrees must be compile-time constants (`rule(Val(N), Val(p))`), so pass the `degree` keyword through a function barrier. On interior facets, `facetrule` points follow the inside cell's local vertex order: permute them to the outside cell's order by global vertex ids. Shapes are ForwardDiff duals with the outermost tag `ShapeTag`, and Jacobian duals nest inside them. Scattering into CSC goes through the scatter map of a `Pattern` (built by `sparsity`), else a search in the column. Threading runs over colours with OhMyThreads; one colour is a parallel region, split into one contiguous chunk per thread. Entries that every item writes to (vector entries of `R` test functions, `(R, R)` matrix entries) race under any colouring: on several threads each chunk adds them to its own dense window over the `R` rows and columns (allocated once per call, one per thread), and the windows are added to `A`/`b` after the colours. Other `R` entries (`R` row × other column, other row × `R` column) hit distinct positions within a colour. On one thread everything goes straight to `A`/`b`. |
+| `assembly.jl` | `assemble`, `assemble!`, `sparsity`, `linearize`, `linearize!` | Call integrands as `value(@inline f(args..., p))`, inlined at the call site, so unused gradient work is removed; without it Stokes runs about 3× slower. Skip entries whose result `isa Zero`. Rule degrees must be compile-time constants (`rule(Val(N), Val(p))`), so pass the `degree` keyword through a function barrier. On interior facets, `facetrule` points follow the inside cell's local vertex order: permute them to the outside cell's order by global vertex ids. Shapes are ForwardDiff duals with the outermost tag `ShapeTag`, and Jacobian duals nest inside them. Scattering into CSC goes through the scatter map of a `Pattern` (built by `sparsity`), else a search in the column. Threading runs over colours with OhMyThreads; one colour is a parallel region, its blocks split into one contiguous chunk per thread (whole blocks, so neighbouring items stay on one thread and in cache). Entries that every item writes to (vector entries of `R` test functions, `(R, R)` matrix entries) race under any colouring: on several threads each chunk adds them to its own dense window over the `R` rows and columns (allocated once per call, one per thread), and the windows are added to `A`/`b` after the colours. Other `R` entries (`R` row × other column, other row × `R` column) hit distinct positions within a colour. On one thread everything goes straight to `A`/`b`. |
 
 ## Implemented internals (Phase 1, merged)
 

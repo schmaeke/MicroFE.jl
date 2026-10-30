@@ -100,13 +100,19 @@ end
 # Morton order, so spatially compact), and blocks of one colour share no vertex (item `i` touches the vertices `r(i)`).
 # Threads process whole blocks, which keeps the gather and scatter of neighbouring items in cache. Each block goes into
 # the least-used admissible colour, which balances the colour sizes; a new colour opens only if none is admissible.
-const BLOCK = Ref(64)
-function colour(is, r, n, B = BLOCK[])
-    C, u = Vector{Vector{Int32}}[], [BitSet() for _ in 1:n]
+# Per vertex the colours of its blocks so far (`u`), and per block the admissible colours (`k`). B = 64 was the best
+# block size on 3D meshes of 162k–547k cells at 2–16 threads (larger blocks balance the load worse on smaller meshes).
+function colour(is, r, n, B = 64)
+    C, u, k = Vector{Vector{Int32}}[], [Int32[] for _ in 1:n], Bool[]
     for b in Iterators.partition(is, B)
         w = unique(v for i in b for v in r(i))
-        f = filter(c -> all(v -> c ∉ u[v], w), eachindex(C))
-        c = isempty(f) ? (push!(C, []); length(C)) : f[argmin(length.(C[f]))]
+        fill!(k, true)
+        foreach(v -> k[u[v]] .= false, w)
+        c = 0
+        for j in eachindex(C)
+            k[j] && (c < 1 || length(C[j]) < length(C[c])) && (c = j)
+        end
+        c > 0 || (push!(C, []); push!(k, true); c = length(C))
         push!(C[c], b), foreach(v -> push!(u[v], c), w)
     end
     C

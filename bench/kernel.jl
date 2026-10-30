@@ -24,7 +24,6 @@ elseif mode != "run" && mode != "compile1"
 end
 
 using MicroFE
-haskey(ENV, "MICROFE_BLOCK") && (MicroFE.BLOCK[] = parse(Int, ENV["MICROFE_BLOCK"]))   # block size experiments
 const μ, λ = 1.0, 2.0
 lap(u, v, _) = ∇(u) ⋅ ∇(v)
 el(u, v, _) = 2μ * ε(u) ⋅ ε(v) + λ * div(u) * div(v)
@@ -88,7 +87,7 @@ GC.gc()
 ms = cubemesh(30, 30, 30)
 X, XR = (Field(ms, P1, 3), Field(ms, P1)), (Field(ms, P1, 3), Field(ms, P1), Field(ms, R))
 for (name, Y, f) in (("Stokes", X, stokes), ("Stokes + R", XR, stokesR))
-    A = sparsity(Y, Y; on = (Cells(),))
+    local A = sparsity(Y, Y; on = (Cells(),))
     row("MicroFE $name q2", best(() -> assemble!(A, f, Y, Y)), length(ms.cells))
     A = nothing
     GC.gc()
