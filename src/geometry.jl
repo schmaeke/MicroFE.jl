@@ -22,15 +22,15 @@ end
 """
     diam(xs)
 
-Diameter of the vertex set `xs` (longest distance between two vertices).
+Diameter of the vertex set `xs` (longest distance between two vertices), unrolled over the vertex pairs.
 """
-diam(xs) = √maximum(sum(abs2, a - b) for a in xs, b in xs)
+diam(xs::SVector{N}) where {N} = √maximum(ntuple(k -> ((i, j) = divrem(k - 1, N); i < j ? sum(abs2, xs[i+1] - xs[j+1]) : zero(eltype(xs[1]))), Val(N^2)))
 
 """
     facetgeometry(g, xs, k) -> (; n, vol, h)
 
 Geometry of the facet of the cell with vertices `xs` and `g = geometry(xs)` that lies opposite local vertex `k`
-(runtime `k`, allocation-free):
+(runtime `k` of any integer type, allocation-free):
 
 - `n = -∇λ_k / ‖∇λ_k‖`: the outward unit normal. For `d < D` it is the co-normal, tangent to the cell.
 - `vol = d · vol(cell) · ‖∇λ_k‖`: the `(d-1)`-dimensional measure of the facet (`1` for the point facets of `d = 1`).
@@ -39,6 +39,7 @@ Geometry of the facet of the cell with vertices `xs` and `g = geometry(xs)` that
 Points on the facet are `facetrule(Val(N), degree, k)`.
 """
 function facetgeometry(g, xs, k)
+    k = Int(k)
     a = g.G[k, :]
     (n = -normalize(a), vol = (length(xs) - 1) * g.vol * norm(a), h = diam(deleteat(xs, k)))
 end

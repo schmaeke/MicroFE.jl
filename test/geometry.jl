@@ -41,6 +41,14 @@ end
         @test (@inferred geometry(xs)).G isa SMatrix{N,D,Float64}
         @test (@allocated facetgeometry(g, xs, 2)) == 0
         @inferred facetgeometry(g, xs, 2)
+        # the local index type of the mesh (`floc`) is Int8
+        k8 = Int8(N)
+        @test (@allocated facetgeometry(g, xs, k8)) == 0
+        @test (@inferred facetgeometry(g, xs, k8)) == facetgeometry(g, xs, N)
+        # the unrolled diameter equals the longest edge, also for facets and in single precision
+        @test g.h ≈ maximum(norm(a - b) for a in xs, b in xs)
+        @test facetgeometry(g, xs, 1).h ≈ (N > 2 ? maximum(norm(a - b) for a in xs[2:end], b in xs[2:end]) : 0)
+        @test (@inferred geometry(map(x -> Float32.(x), xs))).h isa Float32
     end
 
     @testset "known volumes" begin
