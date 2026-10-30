@@ -158,7 +158,7 @@ end
     el(u, v, _) = 2 * ε(u) ⋅ ε(v) + div(u) * div(v)
     A = @inferred assemble(el, u, u)
     # serial reference over all cells (the threaded path runs colour by colour)
-    R = sparsity(u, u; on = (Cells(),))
+    R = sparsity(u, u; on = (Cells(),)).matrix
     foreach(i -> loc!(R, nothing, el, vr((u, u)), item(m, Cells(), i, Val(2))), eachindex(m.cells))
     @test A ≈ R rtol = 1e-14
     uh = FEFunction(u, sin.(1:u.n))
@@ -167,7 +167,7 @@ end
     s0(uh) = assemble((w, _) -> w ⋅ w, uh; degree = 2)
     @test (@inferred s0(uh)) ≈ uh.u' * assemble(mass, u, u) * uh.u
     J, r = @inferred linearize((w, v, _) -> (1 + w ⋅ w) * ε(w) ⋅ ε(v), uh, u)
-    @test @inferred(sparsity(u, u)) isa SparseMatrixCSC{Float64,Int}
+    @test @inferred(sparsity(u, u)) isa MicroFE.Pattern
     # allocation-free kernels; assemble! allocates only for task spawning on several threads
     it = item(m, Cells(), Int32(5), Val(2))
     @test nallocs(loc!, A, nothing, el, vr((u, u)), it) == 0
@@ -186,4 +186,77 @@ end
         @info "allocations with $(Threads.nthreads()) threads (task spawning)" al
         @test all(<(100_000), al)
     end
+end
+
+@testset "Pattern: precomputed positions equal the search path" begin
+    m = cubemesh(0:0.25:1, 0:1/3:1, 0:0.5:1)
+    # assemble into a Pattern P (map) and into a plain copy of its matrix (search); the values must be identical
+    function same(P, f, args...; on = Cells(), k...)
+        S = SparseMatrixCSC(P)
+        assemble!(P, f, args...; on, k...)
+        assemble!(S, f, args...; on, k...)
+        P.matrix == S && norm(nonzeros(S)) > 0
+    end
+    u, p = Field(m, P1, 3), Field(m, P0)
+    w, q, c = Field(m, P1, 2; dg = true), Field(m, P0, 2), Field(m, P1)
+    el(u, v, _) = 2 * ε(u) ⋅ ε(v) + div(u) * div(v)
+    @test same(sparsity(u, u; on = (Cells(),)), el, u, u)
+    # multi-field CG/P0 on cells and facets: rectangular blocks with different component counts
+    X = (u, p)
+    st((u, p), (v, q), _) = ε(u) ⋅ ε(v) - p * div(v) - q * div(u) + p * q
+    P = sparsity(X, X; on = (Cells(), Interior(), Boundary()))
+    @test same(P, st, X, X)
+    @test same(P, ((u, p), (v, q), (; n)) -> jump(p) * (avg(v) ⋅ n) + jump(q) * avg(p) + inside(u) ⋅ outside(v), X, X; on = Interior())
+    @test same(P, ((u, p), (v, q), (; n)) -> (u ⋅ n) * q + p * (v ⋅ n), X, X; on = Boundary())
+    # DG multi-field (P1 and P0 with 2 components each) on cells and interior facets in one pattern
+    Y = (w, q)
+    dg((u, p), (v, r), _) = ∇(u) ⋅ ∇(v) + p ⋅ r + u ⋅ r
+    ip((u, p), (v, r), (; n, h)) = jump(u) ⋅ jump(v) / h - (avg(∇(u)) * n) ⋅ jump(v) + jump(p) ⋅ avg(v) + avg(u) ⋅ jump(r)
+    P = sparsity(Y, Y)
+    @test same(P, dg, Y, Y)
+    @test same(P, ip, Y, Y; on = Interior())
+    # rectangular: CG trial, DG test, interior facets only; selectors on the pattern and on the assembly
+    @test same(sparsity(c, w; on = (Interior(),)), (u, v, (; n)) -> jump(u) * avg(v)[1] * n[1] + inside(u) * outside(v)[2], c, w; on = Interior())
+    sel = Cells(x -> x[1] < 0.5)
+    @test same(sparsity(c, c; on = (sel, Boundary("x1-"))), (u, v, _) -> u * v + ∇(u) ⋅ ∇(v), c, c; on = sel)
+    @test same(sparsity(c, c; on = (sel, Boundary("x1-"))), (u, v, _) -> u * v, c, c; on = Boundary("x1-"))
+    # domains without a map (here cells, whose couplings the interior facets contain) fall back to the search, and so do
+    # spaces the pattern was not built for
+    @test same(sparsity(c, c; on = (Interior(),)), (u, v, _) -> u * v, c, c)
+    @test same(sparsity(c, c), (u, v, _) -> u * v, Field(m, P1), Field(m, P1))
+    @test_throws "not in the sparsity pattern" assemble!(sparsity(w, w; on = (Cells(),)), (u, v, _) -> jump(u) ⋅ jump(v), w, w; on = Interior())
+    # linearize! into a Pattern equals linearize (search)
+    uh = FEFunction(Y, 0.1 * sin.(1:ndofs(Y)))
+    nl((u, p), (v, r), _) = (1 + u ⋅ u) * ∇(u) ⋅ ∇(v) + exp(p[1]) * (p ⋅ r) + (u ⋅ u) * r[2]
+    nf((u, p), (v, r), _) = avg(u) ⋅ avg(u) * jump(v)[1] + jump(p) ⋅ jump(r) * avg(p)[2]^2
+    for (on, f) in ((Cells(), nl), (Interior(), nf))
+        J, r = linearize(f, uh, Y; on)
+        P, b = sparsity(Y, Y), zeros(ndofs(Y))
+        linearize!(P, b, f, uh, Y; on)
+        @test P.matrix == J && b == r && norm(nonzeros(J)) > 0
+    end
+    # a Pattern is a sparse matrix
+    A = sparsity(c, c)
+    assemble!(A, (u, v, _) -> u * v + ∇(u) ⋅ ∇(v), c, c)
+    S, x = A.matrix, rand(c.n)
+    @test A * x == S * x && A \ x ≈ S \ x && A[2:5, 1:3] == S[2:5, 1:3] && A + A == 2S && nnz(A) == nnz(S)
+    @test A' ≈ S && cholesky(A) \ x ≈ S \ x && factorize(A) \ x ≈ S \ x && ldlt(A) \ x ≈ S \ x && SparseMatrixCSC(A) == S
+    # one Int32 per pair of basis functions of each item, independent of the number of components
+    @test length(A.maps[1][2]) == length(sparsity(u, u; on = (Cells(),)).maps[1][2]) == 16 * length(m.cells)
+    @test length(A.maps[3][2]) == 64 * count(c -> c[2] > 0, m.fcell)
+end
+
+@testset "Pattern: allocation-free repeated assembly" begin
+    m = cubemesh(0:0.2:1, 0:0.25:1)
+    u, p = Field(m, P1, 2), Field(m, P0)
+    X = (u, p)
+    uh = FEFunction(X, 0.1 * sin.(1:ndofs(X)))
+    P, r = sparsity(X, X; on = (Cells(), Interior(), Boundary())), zeros(ndofs(X))
+    st((u, p), (v, q), _) = ε(u) ⋅ ε(v) - p * div(v) - q * div(u)
+    ac(P) = assemble!(P, st, X, X)
+    ai(P) = assemble!(P, ((u, p), (v, q), _) -> jump(p) * jump(q) + avg(u) ⋅ jump(v), X, X; on = Interior())
+    ab(P) = assemble!(P, ((u, p), (v, q), (; n)) -> (u ⋅ n) * q, X, X; on = Boundary())
+    ln(P, r) = linearize!(P, r, ((u, p), (v, q), _) -> (1 + u ⋅ u) * ε(u) ⋅ ε(v) + exp(p) * q, uh, X)
+    al = (nallocs(ac, P), nallocs(ai, P), nallocs(ab, P), nallocs(ln, P, r))
+    @test Threads.nthreads() > 1 ? all(<(100_000), al) : all(==(0), al)
 end
