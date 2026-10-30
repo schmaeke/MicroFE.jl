@@ -18,21 +18,24 @@ const n = 32
 mesh = cubemesh(n, n)
 
 # velocity (2 components) and pressure. The velocity is prescribed on the whole boundary, the lid "x2+" moves. The
-# pressure is then only determined up to a constant, which we fix by setting it to zero at the corner (0, 0).
+# pressure is then only determined up to a constant; a Lagrange multiplier λ from the global constants R makes its mean
+# zero. (Fixing it at a point instead also works: `Field(mesh, P1; dirichlet = x -> x == SA[0, 0])`, without λ.)
 U = Field(mesh, P1, 2; dirichlet = Boundary())
-P = Field(mesh, P1; dirichlet = x -> x == SA[0, 0])
-X = (U, P)
+P = Field(mesh, P1)
+Λ = Field(mesh, R)
+X = (U, P, Λ)
 
 # Stabilisation parameter from the local velocity u, the cell size h and the viscosity (smooth in u, so Newton
 # differentiates it as well)
 τ(u, h) = 1 / sqrt(4 * (u ⋅ u) / h^2 + (4ν / h^2)^2)
 
-# Residual of the stabilised weak form, tested with (v, q). Newton needs nothing else: `linearize` differentiates it.
-#   Galerkin:  ν ∇u : ∇v + (∇u u) ⋅ v - p div v - q div u
-#   SUPG/PSPG: the strong momentum residual (∇u u + ∇p, as Δu = 0 for P1) times τ (∇v u - ∇q)
-function navier_stokes((u, p), (v, q), (; h))
+# Residual of the stabilised weak form, tested with (v, q, μ). Newton needs nothing else: `linearize` differentiates it.
+#   Galerkin:   ν ∇u : ∇v + (∇u u) ⋅ v - p div v - q div u
+#   SUPG/PSPG:  the strong momentum residual (∇u u + ∇p, as Δu = 0 for P1) times τ (∇v u - ∇q)
+#   zero mean:  λ q + μ p
+function navier_stokes((u, p, λ), (v, q, μ), (; h))
     momentum = ∇(u) * u + ∇(p)
-    ν * ∇(u) ⋅ ∇(v) + (∇(u) * u) ⋅ v - p * div(v) - q * div(u) + τ(u, h) * momentum ⋅ (∇(v) * u - ∇(q))
+    ν * ∇(u) ⋅ ∇(v) + (∇(u) * u) ⋅ v - p * div(v) - q * div(u) + τ(u, h) * momentum ⋅ (∇(v) * u - ∇(q)) + λ * q + μ * p
 end
 
 # initial guess: zero, with the lid velocity on the top boundary. The two top corners belong to the walls (a

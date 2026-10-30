@@ -1,20 +1,35 @@
 # T4 — element types, fields, dof numbering (CG/DG), Dirichlet sets, FE functions. Contract: DESIGN.md.
 
 """
-    P0, P1
+    P0, P1, R
 
-Constant and linear Lagrange elements. `P0` is always discontinuous.
+Element types: constant (`P0`) and linear (`P1`) Lagrange elements, and `R`, the global constants. `P0` is always
+discontinuous. A field `Field(mesh, R, C)` has `C` dofs in total, the components of one constant vector on the whole
+mesh; its typical use is a Lagrange multiplier for a global constraint, e.g. a zero mean pressure in Stokes flow:
+```julia
+X = (u, p, λ) = (Field(m, P1, 2; dirichlet = Boundary()), Field(m, P1), Field(m, R))
+A = assemble(X, X) do (u, p, λ), (v, q, μ), _
+    ∇(u) ⋅ ∇(v) - p * div(v) - q * div(u) + λ * q + μ * p
+end
+```
 """
 struct P{K} end
-const P0, P1 = P{0}(), P{1}()
+const P0, P1, R = P{0}(), P{1}(), P{-1}()
 
 """
     Field(mesh, P1, C = 1; dg = false, dirichlet = nothing)
     Field(mesh, P0, C = 1)
+    Field(mesh, R, C = 1)
 
 A finite element field with `C` components. `P1` fields are continuous unless `dg = true`; `P0` fields are always
 discontinuous (`dg` defaults to `true` for them, and `dg = false` is an error). Multi-field spaces are tuples of
 fields.
+
+`R` fields are global constants with `C` dofs (see [`R`](@ref P0)). Every cell has the same local dofs, so in forms
+they behave like `P0` fields whose value is the same on every cell: the value is `e_c` for basis component `c`, the
+gradient is zero, and on interior facets `jump(λ) = 0` and `avg(λ) = λ`. They take neither `dirichlet` nor
+`dg = true`. Their row and column in a matrix are dense. They have no dof points, so [`interpolate!`](@ref) leaves them
+unchanged, and [`writevtk`](@ref) writes them as field data (the `C` values).
 
 `dirichlet` selects strong Dirichlet (fixed) dofs of continuous fields:
 - `Boundary()`: all dofs on the boundary,
@@ -27,10 +42,10 @@ fields.
 - a vector of the above (their union), e.g. `["wall", "sym" => 2, x -> x[1] ≈ 0]`.
 
 Dof numbering: CG `P1` dof `C(v-1)+c` at vertex `v`; DG `P1` dof `C(N(e-1)+k-1)+c` for local vertex `k` of cell `e`;
-`P0` dof `C(e-1)+c`. Components are fastest, also in the local order of `X.dofs[e]`.
+`P0` dof `C(e-1)+c`; `R` dof `c`. Components are fastest, also in the local order of `X.dofs[e]`.
 
-The concrete type `Field{K,C,DG}` depends on the values of `C` and `dg`; called with constants (as is usual), the
-constructor is inferred inside the calling function.
+The concrete type `Field{K,C,DG}` depends on the values of `C` and `dg` (`K = -1` for `R`); called with constants (as is
+usual), the constructor is inferred inside the calling function.
 """
 struct Field{K,C,DG,L,M<:Mesh,S}
     mesh::M
@@ -43,10 +58,12 @@ end
 @inline Field(m::Mesh, k::P, C = 1; dg = k == P0, dirichlet = nothing) = field(m, k, Val(C), Val(dg), dirichlet)
 
 function field(m::Mesh{D,N}, ::P{K}, ::Val{C}, ::Val{G}, s) where {D,N,K,C,G}
-    K < 1 && !G && throw(ArgumentError("P0 fields are always discontinuous; remove `dg = false`"))
+    K == 0 && !G && throw(ArgumentError("P0 fields are always discontinuous; remove `dg = false`"))
+    K < 0 && (G || s !== nothing) && throw(ArgumentError("a global constant field (R) takes neither `dirichlet` nor `dg = true`"))
     G && s !== nothing && throw(ArgumentError("strong Dirichlet conditions need a continuous field; impose them weakly (as a boundary form) on DG fields"))
     L = K < 1 ? C : N * C
-    ds = [G ? L * (e - 1) .+ SVector{L}(1:L) : vec(SVector{C}(1:C) .+ C * c' .- C) for (e, c) in enumerate(m.cells)]
+    # DG: a block per cell; R: the same block on every cell; CG P1: a block per vertex
+    ds = [G || K < 0 ? L * G * (e - 1) .+ SVector{L}(1:L) : vec(SVector{C}(1:C) .+ C * c' .- C) for (e, c) in enumerate(m.cells)]
     X = Field{K,C,G,L,typeof(m),typeof(s)}(m, ds, maximum(maximum, ds), Int32[], s)
     append!(X.fixed, unique!(sort!(fix(X, s))))
     X
@@ -62,7 +79,7 @@ fix(X, s::Function) = findall(s, dofpoints(X))
 # a facet selector or `Boundary(sel)` (defined in assembly.jl, after this file): dofs at the vertices of the facets
 fix(X, s) = (m = X.mesh; fix(X, in(Set(m.x[v] for f in selectfacets(m, s isa Boundary ? s.sel : s; boundary = true) for v in facetverts(m, f)))))
 
-# coordinates of each dof: its vertex (P1) or the cell centroid (P0)
+# coordinates of each dof: its vertex (P1) or the cell centroid (P0); none for R
 function dofpoints(X::Field{K}) where {K}
     p = similar(X.mesh.x, X.n)
     for (e, ds) in enumerate(X.dofs), (i, d) in pairs(ds)
@@ -71,6 +88,7 @@ function dofpoints(X::Field{K}) where {K}
     end
     p
 end
+dofpoints(X::Field{-1}) = empty(X.mesh.x)
 
 fields(X::Field) = (X,)
 fields(X) = X
@@ -102,6 +120,9 @@ getindex(uh::FEFunction{<:Tuple}, i::Integer) = FEFunction(uh.fields[i], view(uh
 
 Nodal interpolation of `f(x)` into `uh` (`P0`: at centroids). `f` returns a scalar or `SVector` (one entry per
 component); for field tuples it returns a tuple with one such value per field. Returns `uh`.
+
+Global constant fields ([`R`](@ref P0)) have no dof points: their coefficients are left unchanged (in a tuple, give any
+value for them, e.g. `0.0`; it is ignored). Set them directly, e.g. `uh[3].u .= 1`.
 
 `dofs` restricts the interpolation to a collection of dofs (indices into `uh.u`); the other coefficients are left
 unchanged, and `f` is evaluated only at the points of these dofs. For example,
@@ -145,4 +166,4 @@ Global dof range of field `i` of the field tuple `X`, e.g. for block preconditio
 """
 dofrange(X, i) = offsets(X)[i] .+ (1:ns(X)[i])
 
-Base.show(io::IO, X::Field{K,C,G}) where {K,C,G} = print(io, "P$K field, C = $C, dg = $G, $(X.n) dofs")
+Base.show(io::IO, X::Field{K,C,G}) where {K,C,G} = print(io, K < 0 ? "R" : "P$K", " field, C = $C, dg = $G, $(X.n) dofs")
