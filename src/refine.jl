@@ -46,7 +46,7 @@ end
     transfer(uh, map[, X]) -> FEFunction
 
 Transfer `uh` to the mesh refined by [`refine`](@ref), which returned `map`. `P1` values (continuous or not) are the
-parent's linear function evaluated at the new vertices, which is exact (nested spaces); `P0` values are copied to the
+parent's linear function evaluated at the new vertices, which is exact (nested spaces); `P0` and `R` values are copied to the
 children. Multi-field functions transfer field by field.
 
 `X` are the fields on the refined mesh (a field or tuple matching `uh`). By default they are rebuilt with the same
@@ -68,5 +68,5 @@ rebuild(X::Field{K,C,G}, m) where {K,C,G} = Field(m, P{K}(), C; dg = G, dirichle
 
 # local dof values `U` of a parent cell with vertices `xs`, evaluated on the child with vertices `ys`
 # (barycentric coordinates of the parent at y: λ = G (y - centroid) + 1/N)
-lift(::Field{0}, U, xs, ys) = U
+lift(::Field, U, xs, ys) = U
 lift(::Field{1,C}, U, xs, ys::SVector{N}) where {C,N} = vec(reshape(U, Size(C, N)) * (geometry(xs).G * (reduce(hcat, ys) .- mid(xs)) .+ 1 / N))

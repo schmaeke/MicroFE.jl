@@ -17,9 +17,9 @@ function MicroFE.writevtk(file, m::Mesh{D,N}; f...) where {D,N}
             Y.mesh === m || error("writevtk: field $n does not live on the mesh that is written")
             # by the dof numbering (component fastest), the columns of A are the values at the vertices (CG-P1), at the
             # cell vertices in cell order (DG-P1) or in the cells (P0)
-            # (2D vectors in 2D get a zero third component)
+            # (2D vectors in 2D get a zero third component); R fields are field data, their C values
             A = reshape(u, comps(Y), :)[:, Y isa Field{1,<:Any,false} ? q : (:)]
-            v[n, Y isa Field{0} ? VTKCellData() : VTKPointData()] = [A; zeros(size(A, 1) == D == 2, size(A, 2))]
+            v[n, Y isa Field{-1} ? VTKFieldData() : Y isa Field{0} ? VTKCellData() : VTKPointData()] = Y isa Field{-1} ? u : [A; zeros(size(A, 1) == D == 2, size(A, 2))]
         end
     end
 end

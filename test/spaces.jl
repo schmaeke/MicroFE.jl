@@ -122,3 +122,23 @@ end
     @test_throws "field 2 must have 1 component" interpolate!(FEFunction(X), x -> (g(x), g(x)))
     @test_throws "same mesh" FEFunction((u, Field(cubemesh(0:1, 0:1), P0)))
 end
+@testset "global constants R" begin
+    m = cubemesh(0:0.5:1, 0:0.5:1)
+    λ = Field(m, R, 3)
+    @test λ isa Field{-1,3,false,3} && λ.n == 3 && ndofs(λ) == 3 && isempty(λ.fixed)
+    @test all(==(SA[1, 2, 3]), λ.dofs) && length(λ.dofs) == length(m.cells)
+    @test @inferred((m -> Field(m, R))(m)) isa Field{-1,1,false,1}
+    @test_throws "neither" Field(m, R; dirichlet = Boundary())
+    @test_throws "neither" Field(m, R; dg = true)
+    @test isempty(dofpoints(λ))
+    @test occursin("R field, C = 3", sprint(show, λ))
+    # no dof points: interpolate! leaves R coefficients unchanged and ignores their entry in a tuple
+    u = Field(m, P1)
+    X = (u, λ)
+    uh = FEFunction(X, fill(5.0, ndofs(X)))
+    interpolate!(uh, x -> (x[1], nothing))
+    @test uh.u[dofrange(X, 1)] == first.(dofpoints(u)) && all(==(5.0), uh.u[dofrange(X, 2)])
+    uh[2].u .= 1:3
+    @test uh.u[end-2:end] == 1:3
+    @test offsets((λ, u)) == (0, 3) && fixeddofs((λ, Field(m, P1; dirichlet = "x1-"))) == 3 .+ Field(m, P1; dirichlet = "x1-").fixed
+end

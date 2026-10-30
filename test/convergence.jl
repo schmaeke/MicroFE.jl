@@ -82,8 +82,9 @@ end
     @test r[1] > 1.8 && r[2] > 0.9
 end
 
-# 4. Stokes in 2D, equal-order P1–P1 with PSPG stabilisation; the pressure is fixed at the corner x = 0
-@testset "Stokes P1–P1" begin
+# 4. Stokes in 2D, equal-order P1–P1 with PSPG stabilisation. The pressure is fixed at the corner x = 0, or has zero
+# mean through a Lagrange multiplier λ ∈ R (the exact pressure has zero mean)
+@testset "Stokes P1–P1, pressure $(pinned ? "pinned" : "of zero mean (R)")" for pinned in (true, false)
     u(x) = SA[sin(π * x[1]) * cos(π * x[2]), -cos(π * x[1]) * sin(π * x[2])]          # divergence-free
     ∇u(x) = π * SA[cos(π * x[1])*cos(π * x[2]) -sin(π * x[1])*sin(π * x[2]); sin(π * x[1])*sin(π * x[2]) -cos(π * x[1])*cos(π * x[2])]
     p(x) = cos(π * x[1]) * cos(π * x[2])
@@ -91,20 +92,25 @@ end
     δ = 0.1
     e = map((4, 8, 16)) do n
         m = unitcube(2, n)
-        X = (Field(m, P1, 2; dirichlet = Boundary()), Field(m, P1; dirichlet = x -> x == SA[0, 0]))
+        V = Field(m, P1, 2; dirichlet = Boundary())
         # PSPG: the momentum residual -Δu + ∇p - f (Δu = 0 for P1) tested with -δh²∇q
-        A = assemble(X, X) do (u, p), (v, q), (; h)
-            ∇(u) ⋅ ∇(v) - p * div(v) - q * div(u) - δ * h^2 * ∇(p) ⋅ ∇(q)
+        stokes((u, p), (v, q), (; h)) = ∇(u) ⋅ ∇(v) - p * div(v) - q * div(u) - δ * h^2 * ∇(p) ⋅ ∇(q)
+        load((v, q), (; x, h)) = f(x) ⋅ v - δ * h^2 * f(x) ⋅ ∇(q)
+        uh = if pinned
+            X = (V, Field(m, P1; dirichlet = x -> x == SA[0, 0]))
+            solve!(interpolate!(FEFunction(X), x -> (u(x), p(x))), assemble(stokes, X, X), assemble(load, X; degree = 3))
+        else
+            X = (V, Field(m, P1), Field(m, R))
+            A = assemble(X, X) do (u, p, λ), (v, q, μ), r
+                stokes((u, p), (v, q), r) + λ * q + μ * p
+            end
+            solve!(interpolate!(FEFunction(X), x -> (u(x), 0.0, 0.0)), A, assemble(((v, q, μ), r) -> load((v, q), r), X; degree = 3))
         end
-        b = assemble(X; degree = 3) do (v, q), (; x, h)
-            f(x) ⋅ v - δ * h^2 * f(x) ⋅ ∇(q)
-        end
-        uh = solve!(interpolate!(FEFunction(X), x -> (u(x), p(x))), A, b)
-        sqrt.((assemble(((v, _), (; x)) -> sum(abs2, v - u(x)), uh; degree = 4),
-               assemble(((v, _), (; x)) -> sum(abs2, ∇(v) - ∇u(x)), uh; degree = 4),
-               assemble(((_, q), (; x)) -> (q - p(x))^2, uh; degree = 4)))
+        sqrt.((assemble(((v, _...), (; x)) -> sum(abs2, v - u(x)), uh; degree = 4),
+               assemble(((v, _...), (; x)) -> sum(abs2, ∇(v) - ∇u(x)), uh; degree = 4),
+               assemble(((_, q, _...), (; x)) -> (q - p(x))^2, uh; degree = 4)))
     end
-    r = rates("Stokes P1-P1 PSPG (u L2/H1, p L2)", e)
+    r = rates("Stokes P1-P1 PSPG, $(pinned ? "pinned" : "R") (u L2/H1, p L2)", e)
     @test r[1] > 1.8 && r[2] > 0.9 && r[3] > 1.0
 end
 

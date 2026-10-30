@@ -184,7 +184,7 @@ end
         @test all(==(0), al)
     else
         @info "allocations with $(Threads.nthreads()) threads (task spawning)" al
-        @test all(<(100_000), al)
+        @test all(<(200_000), al)
     end
 end
 
@@ -258,5 +258,145 @@ end
     ab(P) = assemble!(P, ((u, p), (v, q), (; n)) -> (u ⋅ n) * q, X, X; on = Boundary())
     ln(P, r) = linearize!(P, r, ((u, p), (v, q), _) -> (1 + u ⋅ u) * ε(u) ⋅ ε(v) + exp(p) * q, uh, X)
     al = (nallocs(ac, P), nallocs(ai, P), nallocs(ab, P), nallocs(ln, P, r))
-    @test Threads.nthreads() > 1 ? all(<(100_000), al) : all(==(0), al)
+    # threads: task spawning allocates a few KB per colour (interior facets: ~20 colours)
+    @test Threads.nthreads() > 1 ? all(<(200_000), al) : all(==(0), al)
+end
+
+@testset "assembly API: mesh integrals, default degrees, do-blocks, errors" begin
+    m = cubemesh(0:0.25:1, 0:0.5:1)
+    u = Field(m, P1)
+    # integrals over a mesh alone: the integrand gets the point record only; default degree 2
+    @test assemble(_ -> 1.0, m) ≈ 1
+    @test assemble(_ -> 1.0, m; on = Boundary("x1-")) ≈ 1
+    @test assemble(_ -> 1.0, m; on = Boundary()) ≈ 4
+    @test assemble(p -> p.x[1]^2, m) ≈ 1 / 3
+    @test assemble(p -> p.x[1]^4, m; degree = 4) ≈ 1 / 5
+    @test assemble(p -> p.tag, m; on = Boundary("x2+")) ≈ 4
+    @test @inferred(assemble(p -> p.h, m; on = Interior())) > 0
+    # scalar integrals of P1 functions default to degree 2·1 + 2 = 4; vectors and matrices keep the sum of the degrees
+    x1 = interpolate!(FEFunction(u), x -> x[1])
+    @test assemble((g, _) -> g^2, x1) ≈ 1 / 3
+    @test assemble((g, _) -> g^4, x1) ≈ 1 / 5
+    @test assemble((g, v, _) -> g * v, x1, u) ≈ assemble((w, v, _) -> w * v, u, u) * x1.u
+    # do-blocks with assemble! and linearize!
+    A, B = sparsity(u, u), assemble((w, v, _) -> w * v + ∇(w) ⋅ ∇(v), u, u)
+    assemble!(A, u, u) do w, v, _
+        w * v + ∇(w) ⋅ ∇(v)
+    end
+    @test A ≈ B
+    J, r = sparsity(u, u), zeros(u.n)
+    linearize!(J, r, x1, u) do T, S, _
+        T * S + ∇(T) ⋅ ∇(S)
+    end
+    @test J ≈ B && r ≈ B * x1.u
+    @test assemble!(1.0, (g, _) -> g, x1) ≈ 1.5
+    # sparsity covers the boundary by default, with the same entries
+    @test length(sparsity(u, u).maps[2][2]) == 9 * count(f -> f[2] < 1, m.fcell)
+    @test sparsity(u, u).matrix == sparsity(u, u; on = (Cells(), Interior())).matrix
+    # clear errors: fields on different meshes, an integrand without the point record, terms without the trial argument
+    w = Field(cubemesh(0:0.25:1, 0:0.5:1), P1)
+    @test_throws "same mesh" assemble((a, b, _) -> a * b, u, w)
+    @test_throws "same mesh" assemble((a, b, _) -> a * b, x1, w)
+    @test_throws "point record" assemble((a, b) -> a * b, u, u)
+    @test_throws "point record" assemble(a -> a, x1)
+    @test_throws "without the trial" assemble((a, b, _) -> a * b + b, u, u)
+    @test_throws "without the trial" assemble((a, b, _) -> exp(a) * b, u, u; on = Boundary())
+    @test_throws "without the trial" assemble(((a, p), (b, q), _) -> a * b + q, (u, Field(m, P0)), (u, Field(m, P0)))
+end
+
+# a reference without threads: loc! over all selected items (r = nothing: all test leaves); args as in run!
+function serial!(A, b, f, args, on, q)
+    m = MicroFE.msh(args[end]); S = MicroFE.msk(m, on)
+    for i in eachindex(on isa Cells ? m.cells : m.fcell)
+        MicroFE.keep(m, on, S, i) && loc!(A, b, f, args, item(m, on, i, Val(q)))
+    end
+    A === nothing ? b : A
+end
+
+@testset "global constants R" begin
+    m = cubemesh(0:0.125:1, 0:0.25:1)
+    u, λ = Field(m, P1), Field(m, R)
+    X = (u, λ)
+    nR = ndofs(X)
+    # pure Neumann Poisson with a zero-mean constraint: -Δu = f, ∂u/∂n = g; the multiplier is the mean defect
+    # (∫f + ∫g) / |Ω| (zero for compatible data)
+    A = assemble(X, X) do (u, λ), (v, μ), _
+        ∇(u) ⋅ ∇(v) + λ * v + μ * u
+    end
+    @test size(A) == (nR, nR) && nnz(A[nR, :]) == nR && nnz(A[:, nR]) == nR
+    neumann(f, g) = A \ (assemble(((v, μ), (; x)) -> f(x) * v, X) + assemble(((v, μ), (; x)) -> g(x) * v, X; on = Boundary()))
+    y = neumann(x -> x[1] - 0.5, x -> 0.0)                        # compatible: ∫f = 0, g = 0
+    yh = FEFunction(X, y)
+    @test abs(y[end]) < 1e-12 && abs(assemble(((v, _), _) -> v, yh)) < 1e-12
+    # the same as the solution with one pinned dof, shifted to zero mean
+    p = Field(m, P1; dirichlet = x -> x == SA[0, 0])
+    z = solve!(FEFunction(p), assemble((u, v, _) -> ∇(u) ⋅ ∇(v), p, p), assemble((v, (; x)) -> (x[1] - 0.5) * v, p))
+    @test y[1:end-1] ≈ z.u .- assemble((v, _) -> v, z) atol = 1e-10
+    y = neumann(x -> 1 + x[1], x -> x[2])                         # incompatible: (∫f + ∫g) / |Ω| = 1.5 + 2 · 0.5 + 1
+    @test y[end] ≈ 3.5 && abs(assemble(((v, _), _) -> v, FEFunction(X, y))) < 1e-12
+    # basis value e_c and zero gradient; R on facets is one constant: jump(λ) = 0, avg(λ) = λ
+    Λ = Field(m, R, 2)
+    @test Λ isa Field{-1,2,false,2} && Λ.n == 2 && all(==(SA[1, 2]), Λ.dofs)
+    @test assemble((l, k, _) -> l ⋅ k, Λ, Λ) ≈ I(2)
+    @test norm(assemble((l, k, _) -> ∇(l) ⋅ ∇(k) + ∇(l)[1, :] ⋅ SA[1, 1] * k[1], Λ, Λ)) == 0
+    @test norm(assemble((l, k, _) -> jump(l) ⋅ jump(k), Λ, Λ; on = Interior())) < 1e-13
+    L = assemble(_ -> 1.0, m; on = Interior())
+    @test assemble((l, k, _) -> avg(l) ⋅ avg(k), Λ, Λ; on = Interior()) ≈ L * I(2)
+    @test assemble((k, _) -> sum(jump(k)), Λ; on = Interior()) ≈ zeros(2) atol = 1e-13
+    lh = FEFunction(Λ, [2.0, 3.0])
+    @test assemble((l, _) -> sum(jump(l)), lh; on = Interior()) ≈ 0 atol = 1e-13
+    @test assemble((l, _) -> sum(avg(l)), lh; on = Interior()) ≈ 5L
+    @test assemble((l, (; n)) -> l ⋅ n, lh; on = Boundary()) ≈ 0 atol = 1e-13
+    @test assemble((l, k, _) -> l ⋅ k, Λ, Λ; on = Boundary()) ≈ 4 * I(2)
+end
+
+@testset "R: Stokes with zero-mean pressure, threads, allocations" begin
+    m = cubemesh(0:0.125:1, 0:0.25:1)
+    uex(x) = SA[sin(π * x[1]) * cos(π * x[2]), -cos(π * x[1]) * sin(π * x[2])]
+    f(x) = 2π^2 * uex(x) - π * SA[sin(π * x[1]) * cos(π * x[2]), cos(π * x[1]) * sin(π * x[2])]
+    stokes((u, p), (v, q), (; h)) = ∇(u) ⋅ ∇(v) - p * div(v) - q * div(u) - 0.1 * h^2 * ∇(p) ⋅ ∇(q)
+    load((v, q), (; x, h)) = f(x) ⋅ v - 0.1 * h^2 * f(x) ⋅ ∇(q)
+    # P1–P1 PSPG Stokes, the pressure fixed at a corner, or of zero mean through a multiplier λ ∈ R
+    u = Field(m, P1, 2; dirichlet = Boundary())
+    Y = (u, Field(m, P1; dirichlet = x -> x == SA[0, 0]))
+    yh = solve!(interpolate!(FEFunction(Y), x -> (uex(x), 0.0)), assemble(stokes, Y, Y), assemble(load, Y; degree = 3))
+    X = (u, Field(m, P1), Field(m, R))
+    A = assemble(X, X) do (u, p, λ), (v, q, μ), r
+        stokes((u, p), (v, q), r) + λ * q + μ * p
+    end
+    b = assemble(((v, q, μ), r) -> load((v, q), r), X; degree = 3)
+    xh = solve!(interpolate!(FEFunction(X), x -> (uex(x), 0.0, 0.0)), A, b)
+    P = dofrange(X, 2)
+    @test xh.u[dofrange(X, 1)] ≈ yh.u[dofrange(Y, 1)] rtol = 1e-10
+    @test xh.u[P] .- xh.u[P[1]] ≈ yh.u[dofrange(Y, 2)] .- yh.u[dofrange(Y, 2)[1]] atol = 1e-10
+    @test abs(assemble(((v, p, l), _) -> p, xh)) < 1e-12 && abs(xh.u[end]) < 1e-10
+    # threaded equals serial: matrices (R × R entries too), vectors with R tests, Jacobians and residuals, interior facets
+    Q = (Field(m, P1), Field(m, R, 2))
+    full((u, l), (v, k), (; x)) = ∇(u) ⋅ ∇(v) + (l ⋅ k) * x[1] + (l ⋅ SA[1, 2]) * v + u * (k ⋅ SA[x[2], 1])
+    @test @inferred(assemble(full, Q, Q)) ≈ serial!(sparsity(Q, Q).matrix, nothing, full, vr((Q, Q)), Cells(), 2) rtol = 1e-13
+    fct((u, l), (v, k), _) = avg(l) ⋅ avg(k) + jump(u) * jump(v) + avg(u) * (avg(k) ⋅ SA[1, 1]) + jump(l) ⋅ jump(k)
+    @test assemble(fct, Q, Q; on = Interior()) ≈ serial!(sparsity(Q, Q).matrix, nothing, fct, vr((Q, Q)), Interior(), 2) rtol = 1e-13
+    qh = FEFunction(Q, 0.1 * sin.(1:ndofs(Q)))
+    nl((u, l), (v, k), (; x)) = (1 + u^2) * ∇(u) ⋅ ∇(v) + (l ⋅ l) * (l ⋅ k) * x[1] + exp(l[1]) * v + u * (k ⋅ SA[x[2], 1])
+    J, r = @inferred linearize(nl, qh, Q)
+    @test r ≈ serial!(nothing, zeros(ndofs(Q)), nl, (qh, Q), Cells(), 3) rtol = 1e-13
+    @test J ≈ serial!(sparsity(Q, Q).matrix, nothing, nl, (FEFunction(Q, Some(qh.u)), Q), Cells(), 3) rtol = 1e-13
+    @test r ≈ assemble(nl, qh, Q) rtol = 1e-13
+    # a Pattern has the dense R rows and columns in its maps
+    S, s = sparsity(Q, Q), zeros(ndofs(Q))
+    assemble!(S, full, Q, Q)
+    assemble!(S, fct, Q, Q; on = Interior())
+    @test S ≈ assemble(full, Q, Q) + assemble(fct, Q, Q; on = Interior()) rtol = 1e-13
+    # allocation-free repeated assembly on one thread
+    a2(S) = assemble!(S, full, Q, Q)
+    a1(s) = assemble!(s, ((v, k), (; x)) -> x[1] * v + k ⋅ SA[1, x[2]], Q)
+    af(S) = assemble!(S, fct, Q, Q; on = Interior())
+    l1(S, s) = linearize!(S, s, nl, qh, Q)
+    al = (nallocs(a2, S), nallocs(a1, s), nallocs(af, S), nallocs(l1, S, s))
+    if Threads.nthreads() == 1
+        @test all(==(0), al)
+    else
+        @info "allocations with R fields on $(Threads.nthreads()) threads (task spawning)" al
+        @test all(<(200_000), al)
+    end
 end

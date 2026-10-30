@@ -229,6 +229,10 @@ end
     m = cubemesh(0:0.5:1, 0:0.5:1)
     Th = interpolate!(FEFunction(Field(m, P1)), x -> x[1] + 2x[2])
     @test isfile(only(writevtk(joinpath(tmp, "plain"), m)))
+    # R fields are field data with their C values, also in a multi-field function
+    lh = FEFunction((Field(m, P1), Field(m, R, 2)), [Th.u; 3.0; 4.0])
+    s = xml(only(writevtk(joinpath(tmp, "global"), m; w = lh)))
+    @test occursin(Regex("<FieldData.*Name=\"w2\" NumberOfComponents=\"1\" NumberOfTuples=\"2\".*</FieldData>", "s"), s) && occursin(Regex("<PointData.*Name=\"w1\"", "s"), s)
     @test_throws "d ≤ 3" writevtk(joinpath(tmp, "four"), cubemesh(0:1, 0:1, 0:1, 0:1))
     @test_throws "mesh" writevtk(joinpath(tmp, "other"), cubemesh(0:1, 0:1); T = Th)
 end
