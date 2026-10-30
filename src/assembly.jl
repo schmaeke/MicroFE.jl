@@ -369,7 +369,8 @@ function loc!(A, b, f::F, args, it, Q = (A, b)) where {F}
     Ds = map(a -> nd(fs(a), it[1]), args)
     Gs = map((a, D) -> a isa FEFunction ? ga(something(a.u), D) : D, args, Ds)
     map(args, Ds, Gs, vals(args)) do a, D, G, q
-        a isa FEFunction && a.u isa Some && map(fields(a.fields), D, G, vals(D)) do Y, t, h, j; map(t, h, vals(t)) do d, g, s
+        a isa FEFunction && a.u isa Some && map(fields(a.fields), D, G, vals(D)) do Y, t, h, j; @inline; map(t, h, vals(t)) do d, g, s
+            @inline
             pass!(A, nothing, f, args, Ds, rp(Gs, rp(G, (nothing, g isa Zero ? nothing : g), j, s), q), it, (d, bo(a.fields, D, j, s)...), Y isa Field{-1} ? Q[1] : A)
         end end
     end
@@ -382,7 +383,8 @@ function pass!(A, b, f::F, args, Ds, Gs, (_, S, Λs, ws, ps), cols, Q) where {F}
     cs = map(Λ -> map((a, G) -> a isa FEFunction ? cv(a.fields, G, S, Λ) : nothing, args, Gs), Λs)
     all(a -> a isa FEFunction, args) && return sum(map((x, w, p) -> w * value(@inline f(x..., p)), cs, ws, ps))
     map(args, Ds) do X, D
-        X isa FEFunction || map(fields(X), D, vals(D)) do Y, t, j; map(t, vals(t)) do d, s
+        X isa FEFunction || map(fields(X), D, vals(D)) do Y, t, j; @inline; map(t, vals(t)) do d, s
+            @inline
             T = Y isa Field{-1} ? Q : something(A, b)
             V = rp(ga(nothing, D), (TestTag(), nothing), j, s)
             y = reduce(+, map(@inline((Λ, x, w, p) -> w * value(@inline f(map((a, y) -> a isa FEFunction ? y : cv(X, V, S, Λ), args, x)..., p))), Λs, cs, ws, ps))
