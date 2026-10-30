@@ -14,11 +14,11 @@ const Re = 100
 const ν = 1 / Re
 const n = 32
 
-mesh = cubemesh(range(0, 1, length = n + 1), range(0, 1, length = n + 1))
+mesh = cubemesh(n, n)
 
 # velocity (2 components) and pressure. The velocity is prescribed on the whole boundary, the lid "x2+" moves. The
 # pressure is then only determined up to a constant, which we fix by setting it to zero at the corner (0, 0).
-U = Field(mesh, P1, 2; dirichlet = ["x1-", "x1+", "x2-", "x2+"])
+U = Field(mesh, P1, 2; dirichlet = Boundary())
 P = Field(mesh, P1; dirichlet = x -> x == SA[0, 0])
 X = (U, P)
 
@@ -37,7 +37,8 @@ end
 # initial guess: zero, with the lid velocity on the top boundary. The two top corners belong to the walls (a
 # "watertight" cavity); a moving corner would make the lid effectively one cell wider.
 lid(x) = x[2] == 1 && 0 < x[1] < 1
-uh = interpolate!(FEFunction(X), x -> (lid(x) ? SA[1.0, 0.0] : SA[0.0, 0.0], 0.0))
+uh = FEFunction(X)
+interpolate!(uh[1], x -> lid(x) ? SA[1.0, 0.0] : SA[0.0, 0.0])  # uh[1]: the velocity part of uh (a view)
 
 # Newton's method on the free dofs: increments with zero Dirichlet values (see the docstring of `solve!`)
 du = FEFunction(X)
@@ -62,4 +63,4 @@ for (y, ref) in ghia
     println(rpad(y, 8), lpad(round(u0 + (y - y0) / (y1 - y0) * (u1 - u0); digits = 4), 14), lpad(ref, 24))
 end
 
-vtk && println("\nwrote ", writevtk("cavity", mesh; u = uh))                 # velocity as u1, pressure as u2
+vtk && println("\nwrote ", writevtk("cavity", mesh; u = uh[1], p = uh[2]))

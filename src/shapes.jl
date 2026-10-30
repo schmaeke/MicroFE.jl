@@ -90,6 +90,26 @@ jump(u) = inside(u) - outside(u)
 """
 avg(u) = (inside(u) + outside(u)) / 2
 
+"""
+    upwind(u, βn)
+
+Upwind trace of `u` for a flux in the direction of `βn`, the normal velocity `β ⋅ n`: on interior facets `inside(u)`
+where `βn > 0` (the flow leaves the inside cell) and `outside(u)` where `βn < 0` (for `βn = 0`, `avg(u)`, which a flux
+`βn * upwind(u, βn)` multiplies by zero anyway). For example, the DG upwind flux for advection `β ⋅ ∇u`:
+```julia
+assemble((u, v, (; n)) -> β ⋅ n * upwind(u, β ⋅ n) * jump(v), X, X; on = Interior())
+```
+On boundary facets the exterior trace is taken as zero, so `upwind(u, βn)` is `u` on outflow (`βn > 0`) and `0` on
+inflow facets; the inflow data then goes into the right-hand side.
+
+Write the upwind trace with `upwind` rather than a branch such as `βn > 0 ? inside(u) : outside(u)`. For a basis
+argument one side is `Zero()`, so the branch returns either a number or `Zero()`; this type instability makes
+assembly allocate and run many times slower. `upwind` blends both sides with the weights `(1 ± sign(βn)) / 2`, so it
+is type-stable, and exact (the weights are 0 and 1).
+"""
+upwind(u::Sides, βn) = (s = sign(βn); (1 + s) / 2 * inside(u) + (1 - s) / 2 * outside(u))
+upwind(u, βn) = upwind(Sides(u, Zero()), βn)
+
 for f in (:∇, :div, :ε, :curl)
     @eval $f(s::Sides) = Sides($f(s.a), $f(s.b))
 end

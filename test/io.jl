@@ -216,6 +216,10 @@ end
         for n in ("p", "w2", "ctag")
             @test occursin(Regex("<CellData.*Name=\"$n\".*</CellData>", "s"), s)
         end
+        # the fields of a multi-field function, named by the keywords
+        s = xml(only(writevtk(joinpath(tmp, "split$D"), m; v = wh[1], q = wh[2])))
+        @test occursin(Regex("<PointData.*Name=\"v\" NumberOfComponents=\"$(D == 2 ? 3 : D)\".*</PointData>", "s"), s)
+        @test occursin(Regex("<CellData.*Name=\"q\".*</CellData>", "s"), s)
         dh = FEFunction(Field(m, P1; dg = true))
         interpolate!(dh, x -> 1.0)
         s = xml(only(writevtk(joinpath(tmp, "dg$D"), m; T = Th, d = dh, p = ph)))

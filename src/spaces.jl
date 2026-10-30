@@ -17,10 +17,14 @@ discontinuous (`dg` defaults to `true` for them, and `dg = false` is an error). 
 fields.
 
 `dirichlet` selects strong Dirichlet (fixed) dofs of continuous fields:
-- a facet tag number or name: all dofs at the vertices of the boundary facets with that tag,
-- a predicate function `x -> Bool` on the dof points (the vertices),
+- `Boundary()`: all dofs on the boundary,
+- `Boundary(sel)`: the dofs at the vertices of the boundary facets selected by `sel`, as in the integration domain
+  [`Boundary`](@ref): a tag number or name, a predicate `x -> Bool` on the facet midpoints, or a vector of these,
+- a facet tag number or name, the same as `Boundary(tag)`,
+- a predicate function `x -> Bool` on the dof points (the vertices), anywhere in the mesh; note the difference to
+  `Boundary(x -> …)`, which tests facet midpoints and fixes boundary dofs only,
 - `selector => components` with a component index or a collection of them, e.g. `"wall" => 2` or `"wall" => (1, 3)`,
-- a vector of the above, e.g. `["wall", "sym" => 2, x -> x[1] ≈ 0]`.
+- a vector of the above (their union), e.g. `["wall", "sym" => 2, x -> x[1] ≈ 0]`.
 
 Dof numbering: CG `P1` dof `C(v-1)+c` at vertex `v`; DG `P1` dof `C(N(e-1)+k-1)+c` for local vertex `k` of cell `e`;
 `P0` dof `C(e-1)+c`. Components are fastest, also in the local order of `X.dofs[e]`.
@@ -55,7 +59,8 @@ fix(X, ::Nothing) = []
 fix(X, s::AbstractVector) = vcat(Int32[], fix.(Ref(X), s)...)
 fix(X, (s, c)::Pair) = filter(d -> (d - 1) % comps(X) + 1 in c, fix(X, s))
 fix(X, s::Function) = findall(s, dofpoints(X))
-fix(X, s) = fix(X, in(Set(X.mesh.x[v] for f in selectfacets(X.mesh, s; boundary = true) for v in facetverts(X.mesh, f))))
+# a facet selector or `Boundary(sel)` (defined in assembly.jl, after this file): dofs at the vertices of the facets
+fix(X, s) = (m = X.mesh; fix(X, in(Set(m.x[v] for f in selectfacets(m, s isa Boundary ? s.sel : s; boundary = true) for v in facetverts(m, f)))))
 
 # coordinates of each dof: its vertex (P1) or the cell centroid (P0)
 function dofpoints(X::Field{K}) where {K}
@@ -70,7 +75,7 @@ end
 fields(X::Field) = (X,)
 fields(X) = X
 ns(X) = map(Y -> Y.n, fields(X))
-ndofs(X) = sum(ns(X))
+ndofs(X) = (all(Y -> Y.mesh === fields(X)[1].mesh, fields(X)) || error("the fields of a tuple must live on the same mesh"); sum(ns(X)))
 offsets(X) = cumsum(ns(X)) .- ns(X)
 
 """
@@ -79,6 +84,9 @@ offsets(X) = cumsum(ns(X)) .- ns(X)
 A finite element function on the field or field tuple `X` with coefficient vector `u` (zeros by default), indexed by
 the global dof numbering of `X`. Passed to [`assemble`](@ref) it is evaluated at quadrature points like any other
 argument.
+
+For a field tuple, `uh[i]` is the function of field `i` alone. Its coefficients are a view into `uh.u`, so writing to
+it (e.g. with [`interpolate!`](@ref)) changes `uh`.
 """
 struct FEFunction{F,V}
     fields::F
@@ -87,17 +95,29 @@ end
 
 FEFunction(X) = FEFunction(X, zeros(ndofs(X)))
 
+getindex(uh::FEFunction{<:Tuple}, i::Integer) = FEFunction(uh.fields[i], view(uh.u, dofrange(uh.fields, i)))
+
 """
-    interpolate!(uh, f)
+    interpolate!(uh, f; dofs = all)
 
 Nodal interpolation of `f(x)` into `uh` (`P0`: at centroids). `f` returns a scalar or `SVector` (one entry per
 component); for field tuples it returns a tuple with one such value per field. Returns `uh`.
+
+`dofs` restricts the interpolation to a collection of dofs (indices into `uh.u`); the other coefficients are left
+unchanged, and `f` is evaluated only at the points of these dofs. For example,
+`interpolate!(uh, g; dofs = fixeddofs(X))` sets only the Dirichlet values, as needed by [`solve!`](@ref). To
+interpolate one field of a field tuple, use `interpolate!(uh[i], f)`.
 """
-function interpolate!(uh::FEFunction, f)
-    F = uh.fields
+function interpolate!(uh::FEFunction, f; dofs = eachindex(uh.u))
+    F, S = uh.fields, BitSet(dofs)
     map(fields(F), offsets(F), ntuple(identity, length(fields(F)))) do Y, o, j
         for (d, x) in enumerate(dofpoints(Y))
-            uh.u[o + d] = (F isa Field ? f(x) : f(x)[j])[(d - 1) % comps(Y) + 1]
+            o + d in S || continue
+            v = f(x)
+            F isa Field || v isa Tuple && length(v) == length(F) || error("interpolate!: f(x) must return a tuple of $(length(F)) values (one per field), got $(repr(v))")
+            w = F isa Field ? v : v[j]
+            length(w) == comps(Y) || error("interpolate!: the value of field $j must have $(comps(Y)) component(s), got $(repr(w))")
+            uh.u[o + d] = w[(d - 1) % comps(Y) + 1]
         end
     end
     uh

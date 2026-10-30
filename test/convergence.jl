@@ -7,7 +7,7 @@ using MicroFE, StaticArrays, LinearAlgebra, SparseArrays, Test
 const verbose = haskey(ENV, "MICROFE_VERBOSE")
 
 # unit hypercube [0, 1]^d with n intervals per direction
-unitcube(d, n) = cubemesh(ntuple(_ -> range(0, 1, length = n + 1), d)...)
+unitcube(d, n) = cubemesh(ntuple(_ -> n, d)...)
 
 # rates log2(e_k / e_{k+1}) between consecutive levels (errors are tuples of norms); prints them, returns the finest pair
 function rates(name, e)
@@ -26,10 +26,10 @@ l2h1(uh, u, ∇u) = sqrt.((assemble((v, (; x)) -> (v - u(x))^2, uh; degree = 4),
     u(x) = exp(a ⋅ x)                                          # -Δu = -|a|² u
     ∇u(x) = a * u(x)
     e = map(((8, 16, 32), (4, 8, 16), (3, 6, 12), (2, 4, 8))[d]) do n
-        X = Field(unitcube(d, n), P1; dirichlet = 1:2d)        # all boundary tags "x1-", "x1+", … by number
+        X = Field(unitcube(d, n), P1; dirichlet = Boundary())  # the whole boundary
         A = assemble((u, v, _) -> ∇(u) ⋅ ∇(v), X, X)
         b = assemble((v, (; x)) -> -(a ⋅ a) * u(x) * v, X; degree = 3)
-        uh = interpolate!(FEFunction(X), u)                    # sets the Dirichlet values; solve! overwrites the rest
+        uh = interpolate!(FEFunction(X), u; dofs = fixeddofs(X))   # the Dirichlet values
         l2h1(solve!(uh, A, b), u, ∇u)
     end
     r = rates("CG P1 Poisson, d = $d", e)
@@ -91,7 +91,7 @@ end
     δ = 0.1
     e = map((4, 8, 16)) do n
         m = unitcube(2, n)
-        X = (Field(m, P1, 2; dirichlet = 1:4), Field(m, P1; dirichlet = x -> x == SA[0, 0]))
+        X = (Field(m, P1, 2; dirichlet = Boundary()), Field(m, P1; dirichlet = x -> x == SA[0, 0]))
         # PSPG: the momentum residual -Δu + ∇p - f (Δu = 0 for P1) tested with -δh²∇q
         A = assemble(X, X) do (u, p), (v, q), (; h)
             ∇(u) ⋅ ∇(v) - p * div(v) - q * div(u) - δ * h^2 * ∇(p) ⋅ ∇(q)
@@ -118,33 +118,33 @@ allocs(A, f, X) = (assemble!(A, f, X, X; on = Interior()); @allocated assemble!(
     e = map((8, 16, 32)) do n
         m = unitcube(2, n)
         X = k == 0 ? Field(m, P0) : Field(m, P1; dg = true)
-        # upwind flux (β⋅n) u_up on interior facets; the outflow boundary takes the inside trace, the inflow one data
+        # upwind flux (β⋅n) u_up on interior facets; on the boundary upwind(u, β⋅n) is the inside trace on outflow and 0
+        # on inflow facets, where the data enters the right-hand side
         cell(u, v, _) = -u * β ⋅ ∇(v) + u * v
-        outflow(u, v, (; n)) = max(β ⋅ n, 0) * u * v
         A = assemble(cell, X, X) +
-            assemble(X, X; on = Interior()) do u, v, (; n)
-                β ⋅ n * (β ⋅ n > 0 ? inside(u) : outside(u)) * jump(v)
-            end +
-            assemble(outflow, X, X; on = Boundary())
+            assemble((u, v, (; n)) -> β ⋅ n * upwind(u, β ⋅ n) * jump(v), X, X; on = Interior()) +
+            assemble((u, v, (; n)) -> β ⋅ n * upwind(u, β ⋅ n) * v, X, X; on = Boundary())
         b = assemble((v, (; x)) -> f(x) * v, X; degree = 3) + assemble((v, (; x, n)) -> -min(β ⋅ n, 0) * u(x) * v, X; on = Boundary(), degree = 3)
-        # the same flux written with avg and jump
-        A2 = assemble((u, v, (; n)) -> (β ⋅ n * avg(u) + abs(β ⋅ n) / 2 * jump(u)) * jump(v), X, X; on = Interior())
-        @test A2 ≈ A - assemble(cell, X, X) - assemble(outflow, X, X; on = Boundary())
+        # the same fluxes written with avg and jump, and with max
+        A2 = assemble((u, v, (; n)) -> (β ⋅ n * avg(u) + abs(β ⋅ n) / 2 * jump(u)) * jump(v), X, X; on = Interior()) +
+             assemble((u, v, (; n)) -> max(β ⋅ n, 0) * u * v, X, X; on = Boundary())
+        @test A2 ≈ A - assemble(cell, X, X)
         uh = FEFunction(X, A \ b)
         (sqrt(assemble((v, (; x)) -> (v - u(x))^2, uh; degree = 4)),)
     end
     r = rates("DG upwind advection, P$k (L2)", e)
     @test r[1] > (0.9, 1.8)[k+1]
-    # The ternary upwind form allocates in assemble! (about 40 MB on a 64² DG-P1 mesh) and runs ~20× slower than the
-    # avg/jump form: one side of a basis function is Zero(), so the branch returns a Union. Correct, but a trap.
+    # A ternary upwind form, β ⋅ n * (β ⋅ n > 0 ? inside(u) : outside(u)) * jump(v), gives the same matrix but allocates
+    # in assemble! (about 40 MB on a 64² DG-P1 mesh) and runs ~20× slower: one side of a basis function is Zero(), so
+    # the branch returns a Union. upwind is type-stable.
     if Threads.nthreads() == 1
         m = unitcube(2, 4)
         X = k == 0 ? Field(m, P0) : Field(m, P1; dg = true)
         A = sparsity(X, X)
-        ternary(u, v, (; n)) = β ⋅ n * (β ⋅ n > 0 ? inside(u) : outside(u)) * jump(v)
+        up(u, v, (; n)) = β ⋅ n * upwind(u, β ⋅ n) * jump(v)
         avgjump(u, v, (; n)) = (β ⋅ n * avg(u) + abs(β ⋅ n) / 2 * jump(u)) * jump(v)
         @test allocs(A, avgjump, X) == 0
-        @test_broken allocs(A, ternary, X) == 0
+        @test allocs(A, up, X) == 0
     end
 end
 
@@ -157,9 +157,8 @@ end
     residual(u, v, (; x)) = (1 + u^2) * ∇(u) ⋅ ∇(v) - f(x) * v
     history = Float64[]
     e = map((4, 8, 16)) do n
-        X = Field(unitcube(2, n), P1; dirichlet = 1:4)
-        uh = interpolate!(FEFunction(X), u)
-        uh.u[freedofs(X)] .= 0                                 # initial guess: boundary data, zero inside
+        X = Field(unitcube(2, n), P1; dirichlet = Boundary())
+        uh = interpolate!(FEFunction(X), u; dofs = fixeddofs(X))   # initial guess: boundary data, zero inside
         du = FEFunction(X)
         empty!(history)
         for it in 1:20
@@ -185,11 +184,8 @@ end
     u(x) = proj(x)[1]
     ∇u(x) = (ν = proj(x); SA[1, 0, 0] - ν[1] * ν)              # tangential gradient on the sphere
     e = map((2, 4, 8)) do n
-        c = cubemesh(range(-1, 1, length = n + 1), range(-1, 1, length = n + 1), range(-1, 1, length = n + 1))
-        # boundary facets from the mesh topology (no public helper for this): facet f lies in cell fcell[f][1],
-        # opposite its local vertex floc[f][1]; a second cell 0 marks the boundary
-        boundary = [deleteat(c.cells[c.fcell[f][1]], c.floc[f][1]) for f in eachindex(c.fcell) if c.fcell[f][2] == 0]
-        m = Mesh([norm(x) > 0 ? proj(x) : x for x in c.x], boundary)   # unused (interior) vertices are dropped
+        m = boundarymesh(cubemesh(range(-1, 1, n + 1), range(-1, 1, n + 1), range(-1, 1, n + 1)))
+        m.x .= proj.(m.x)                                      # vertices may be moved in place
         X = Field(m, P1)
         A = assemble((u, v, _) -> ∇(u) ⋅ ∇(v) + u * v, X, X)
         b = assemble((v, (; x)) -> 3u(x) * v, X; degree = 3)

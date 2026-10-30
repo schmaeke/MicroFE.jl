@@ -11,8 +11,8 @@ u(x, t) = exp(-t) * sin(π * x[1]) * sin(π * x[2])
 f(x, t) = (2π^2 - 1) * u(x, t)                                  # ∂u/∂t - Δu
 
 function heat(n; T = 0.1)
-    mesh = cubemesh(range(0, 1, length = n + 1), range(0, 1, length = n + 1))
-    X = Field(mesh, P1; dirichlet = ["x1-", "x1+", "x2-", "x2+"])
+    mesh = cubemesh(n, n)                                       # unit square, n × n intervals
+    X = Field(mesh, P1; dirichlet = Boundary())
     steps = ceil(Int, T * n^2 / 2)                              # τ ≈ 2h²
     τ = T / steps
 

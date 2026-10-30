@@ -5,10 +5,15 @@ using LinearAlgebra
     X = Field(m, P1; dirichlet = ["x1-", "x1+", "x2-", "x2+"])
     ex(x) = 1 + 2x[1] - 3x[2]
     A = assemble((u, v, _) -> ∇(u) ⋅ ∇(v), X, X)
-    uh = interpolate!(FEFunction(X), ex)
-    uh.u[freedofs(X)] .= 0
+    uh = interpolate!(FEFunction(X), ex; dofs = fixeddofs(X))
+    @test all(iszero, uh.u[freedofs(X)])
     solve!(uh, A, zeros(size(A, 1)))
     @test uh.u ≈ interpolate!(FEFunction(X), ex).u
+    # a reused factorization
+    f = freedofs(X)
+    F = lu(A[f, f])
+    vh = interpolate!(FEFunction(X), ex; dofs = fixeddofs(X))
+    @test solve!(vh, A, zeros(size(A, 1)); solver = (_, r) -> F \ r).u ≈ uh.u
 end
 
 @testset "Newton with solve! on increments" begin
