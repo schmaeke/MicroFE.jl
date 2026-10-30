@@ -246,6 +246,36 @@ end
     @test length(A.maps[3][2]) == 64 * count(c -> c[2] > 0, m.fcell)
 end
 
+@testset "sparsity: pattern equals the plain union of item couplings" begin
+    using MicroFE: selectcells, selectfacets, offsets, fields
+    # all (test dof, trial dof) pairs of the cells of each selected item, from the public dof tables
+    dofs(X, cs) = [o + d for (Y, o) in zip(fields(X), offsets(X)) for c in cs for d in Y.dofs[c]]
+    function naive(trial, test, on)
+        m, I, J = fields(test)[1].mesh, Int[], Int[]
+        for d in on
+            its = d isa Cells ? [[c] for c in selectcells(m, d.sel)] :
+                  [filter(>(0), collect(m.fcell[f])) for f in selectfacets(m, d.sel; boundary = d isa Boundary)]
+            for cs in its, r in dofs(test, cs), c in dofs(trial, cs)
+                push!(I, r), push!(J, c)
+            end
+        end
+        sparse(I, J, 0.0, ndofs(test), ndofs(trial))
+    end
+    m, m3 = cubemesh(5, 4), cubemesh(3, 2, 2)
+    u, p, w, q = Field(m, P1, 2; dirichlet = Boundary()), Field(m, P1), Field(m, P1, 3; dg = true), Field(m, P0, 2)
+    for (trial, test, on) in [(u, u, (Cells(),)), ((u, p), (u, p), (Cells(), Interior(), Boundary())), ((w, q), (w, q), (Cells(), Interior())),
+                              (p, w, (Interior(),)), ((q, u), p, (Boundary("x1-"), Boundary(x -> x[2] > 0.5), Cells(x -> x[1] < 0.3))),
+                              (w, (p, u), (Interior(x -> x[1] < 0.5), Interior(x -> x[2] < 0.5), Boundary())), (p, p, ()),
+                              (Field(m3, P1, 3), Field(m3, P1, 3), (Cells(), Interior()))]
+        A, N = sparsity(trial, test; on), naive(trial, test, on)
+        S = A.matrix
+        @test size(S) == size(N) && S.colptr == N.colptr && S.rowval == N.rowval && iszero(S.nzval)
+        @test MicroFE.pat(trial, test, on) == S
+        # exact storage: no spare capacity in the matrix and map arrays
+        @test all(v -> Base.summarysize(v) < sizeof(v) + 64, (S.colptr, S.rowval, S.nzval, (a for t in A.maps for a in t[1:2])...))
+    end
+end
+
 @testset "Pattern: allocation-free repeated assembly" begin
     m = cubemesh(0:0.2:1, 0:0.25:1)
     u, p = Field(m, P1, 2), Field(m, P0)
