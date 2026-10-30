@@ -58,6 +58,7 @@ struct Mesh{D,N,T}                      # src/mesh.jl
     names::Dict{String,Int32}           # physical group name → tag
     ccolors::Vector{Vector{Int32}}      # cell colouring: cells of one colour share no vertex
     fcolors::Vector{Vector{Int32}}      # facet colouring: facets of one colour share no vertex of their adjacent cells
+    gen::Vector{UInt8}                  # bisections per cell (refinement state; 0 for constructed meshes)
 end
 struct P{K} end; const P0 = P{0}(); const P1 = P{1}()
 struct Field{K,C,DG,L,M<:Mesh}           # src/spaces.jl; L = (K == 0 ? 1 : N) * C local dofs
@@ -81,7 +82,10 @@ struct Boundary{S} sel::S end
   matter.
 - The constructor computes `fcell`, `floc`, `ftag` and the colourings. It raises an error for non-conforming input (a
   facet shared by more than two cells) and for tagged facets that don't exist.
-- Within each cell the vertex order is kept, while vertex and cell numbering may change.
+- The constructor **initialises refinement** (see Refinement). It colours the vertices properly over all cell edges,
+  greedily unless a `colors` keyword is passed. It sorts each cell's vertices by ascending colour and sets `gen = 0`.
+  `cubemesh` passes the Kuhn colouring (sum of grid indices mod `d+1`). Vertex and cell numbering may change.
+- An internal path takes cells as given, plus their `gen`, and skips the sort. `refine` uses it.
 
 **Mesh helpers (from `mesh.jl`, used by all later tasks):**
 - `coords(m, c)` returns `SVector{N,SVector{D,T}}`.
@@ -90,9 +94,6 @@ struct Boundary{S} sel::S end
 - `selectcells(m, sel)` returns the selected cell ids (`Vector{Int32}`).
 - `selectfacets(m, sel; boundary::Bool)` returns the selected boundary or interior facet ids.
 - `sel` is `nothing` (all), a tag number, a tag name, or a predicate on centroids or midpoints.
-
-The refinement algorithm may need per-cell or per-vertex state, such as a generation or vertex colours. That state
-will be added to `Mesh` as a contract change once the algorithm is fixed (see Refinement).
 
 **Global dof numbering.** Fields in a tuple are numbered one after another in tuple order, so the global dof is
 `offset[f] + local`. CG `P1` has one dof block per vertex. DG has one block per cell and basis function. Components are
@@ -152,19 +153,29 @@ writevtk("out", uh)                          # WriteVTK extension
 | `io.jl` | `readmesh(file; D)` | Linear simplices (gmsh types 1, 2, 4); any other element type in the top dimension raises an error. Lower-dimensional groups other than `d-1` are ignored. Without physical groups, all top-dimensional elements are used, untagged. `D` defaults to the number of leading coordinate axes that aren't identically zero (at least `d`). Tests generate meshes with the installed `gmsh` binary and skip when it is missing. |
 | `assembly.jl` | `assemble`, `assemble!`, `sparsity`, `linearize`, `linearize!` | Scattering into CSC starts with a search in the column; a precomputed scatter map is used only if the benchmarks need it. Threading runs over colours with OhMyThreads; one colour is a parallel region. |
 
-## Refinement — algorithm decision pending verification
+## Refinement — Maubach bisection with Diening–Gehring–Storn initialisation
 
-Requirements: one code path for every conforming input mesh in every dimension. The result must stay conforming,
-refinement must terminate, and repeated refinement must stay shape-regular, ideally with closure estimates for adaptive
-finite element methods.
+Sources: Diening, Gehring, Storn, FoCM 26 (2026) 1193–1218 ("DGS"), and Maubach, SISC 16 (1995). PDF page numbers below
+refer to DGS. The full spec, with page references, came out of the refinement research task.
 
-| Candidate | Fits "any mesh, one path" | Theory | Source status |
-|---|---|---|---|
-| Diening–Gehring–Storn: newest-vertex/Maubach bisection initialised by a vertex colouring | yes | shape-regular, closure estimate | not in the library; claim from memory, **must verify** |
-| Stevenson 2008: uniform initial subdivision, then Maubach | yes, but changes the initial mesh | full | not in the library |
-| Rivara longest-edge bisection | yes, trivially (recursion along longer edges terminates) | shape regularity proven in 2D only | used by FEniCS, `Logg:2012aa` p. 362 |
-
-The preferred candidate is Diening–Gehring–Storn, once the paper confirms it. The fallback is Rivara.
+- **Initialisation** happens once, in the `Mesh` constructor. Proper vertex colouring over all cell edges (greedy,
+  Alg. 2, p. 4), then each cell's vertices sorted by ascending colour (Def. 2 and Rem. 3, pp. 3–4), and `gen = 0`
+  (tag `γ = d`). The mesh itself does not change. This works for **every** conforming mesh in every dimension, and
+  the colouring is not needed afterwards (p. 11).
+- **Bisection** (Alg. 1, p. 3): for a cell `(v₀,…,v_d)`, `γ = d - gen % d`. The cell is split at the midpoint `v′` of
+  `(v₀, v_γ)`, giving the children `(v₀,…,v_{γ-1}, v′, v_{γ+1},…,v_d)` and `(v₁,…,v_γ, v′, v_{γ+1},…,v_d)`, both with
+  `gen + 1`. Never reorder a cell's vertex tuple.
+- **Closure**, iterative (equivalent to DGS Alg. 3 on the coarsest conforming refinement, by the research task's
+  argument):
+  1. Bisect the marked cells.
+  2. Repeat: bisect every cell that contains an edge already in the `edge → midpoint` dictionary.
+  3. Stop when no such cell is left.
+  Boundary-facet tags are inherited through the same dictionary.
+- **Guarantees:** it terminates (Thm 7a), stays shape-regular with at most `d!·d·2^(d-2)` similarity classes per initial
+  cell (Thm 7b), and satisfies the closure estimate (Thm 8). The rule is purely combinatorial, so it also covers
+  embedded meshes. The closure estimate is proven only for `d = D`. For `d = 1` the closure never propagates.
+- **Prototype:** a scratch implementation passed conformity, volume, boundary-measure and similarity-class checks for
+  d = 2…4. It used non-colourable star meshes and embedded surfaces.
 
 ## Tasks and phases
 
@@ -177,7 +188,7 @@ Soft token budgets are given in brackets; the score counts `src/` and `ext/`.
 - **Phase 2:**
   - T5 `assembly.jl`: sequential first, then threaded (~1200)
   - T6 `linearize` (~300)
-  - T7 `refine.jl` + `transfer`, after the algorithm decision (~800)
+  - T7 `refine.jl` + `transfer` (~500)
 - **Phase 3 (parallel):**
   - T8 `solve.jl` + periodic (~300)
   - T9 `io.jl` Gmsh reader (~400), VTK extension (~200)

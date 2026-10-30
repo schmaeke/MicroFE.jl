@@ -17,6 +17,7 @@ struct Mesh{D,N,T}
     names::Dict{String,Int32}
     ccolors::Vector{Vector{Int32}}
     fcolors::Vector{Vector{Int32}}
+    gen::Vector{UInt8}
 end
 
 """

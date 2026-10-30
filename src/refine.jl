@@ -1,4 +1,4 @@
-# T7 — conforming local refinement by bisection and field transfer. Contract: DESIGN.md (algorithm pending).
+# T7 — conforming local refinement by bisection and field transfer. Contract: DESIGN.md (Maubach bisection, DGS initialisation).
 
 """
     refine(mesh, marked) -> (mesh, map)
