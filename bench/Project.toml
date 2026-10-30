@@ -1,0 +1,7 @@
+[deps]
+Chairmarks = "0ca39b1e-fe0b-4e98-acfc-b1656634c4de"
+Ferrite = "c061ca5d-56c9-439f-9c0e-210fe06d3992"
+MicroFE = "ac313e08-3994-4592-930b-306e32ba4cf8"
+
+[sources]
+MicroFE = {path = ".."}
