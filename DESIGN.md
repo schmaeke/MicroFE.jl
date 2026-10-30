@@ -8,7 +8,8 @@ contract that turns out wrong is reported back, decided by the maintainers, and 
 **In scope**
 - Conforming simplicial meshes of any topological dimension `d = N-1` embedded in `ℝ^D`, `D ≥ d ≥ 1`. This includes
   surface meshes.
-- Spaces: `P0` (always DG) and `P1` (CG or DG). Each field has `C` components, and fields combine into multi-field
+- Spaces: `P0` (always DG), `P1` (CG or DG) and `R`, the global constants (Lagrange multipliers for global
+  constraints such as a zero mean pressure). Each field has `C` components, and fields combine into multi-field
   tuples. Each field picks CG or DG independently.
 - Forms integrate over cells, interior facets and boundary facets. They take 0, 1 or 2 basis arguments, giving a
   scalar, a vector or a sparse matrix.
@@ -61,8 +62,8 @@ struct Mesh{D,N,T}                      # src/mesh.jl
     fcolors::Vector{Vector{Int32}}      # facet colouring: facets of one colour share no vertex of their adjacent cells
     gen::Vector{UInt8}                  # bisections per cell (refinement state; 0 for constructed meshes)
 end
-struct P{K} end; const P0 = P{0}(); const P1 = P{1}()
-struct Field{K,C,DG,L,M<:Mesh,S}         # src/spaces.jl; L = (K == 0 ? 1 : N) * C local dofs
+struct P{K} end; const P0 = P{0}(); const P1 = P{1}(); const R = P{-1}()   # R: global constants
+struct Field{K,C,DG,L,M<:Mesh,S}         # src/spaces.jl; L = (K < 1 ? 1 : N) * C local dofs (K = -1, DG = false for R)
     mesh::M
     dofs::Vector{SVector{L,Int32}}      # cell → field-local dofs; local order: component fastest, then vertex
     n::Int                              # number of dofs of this field
@@ -99,9 +100,10 @@ struct Boundary{S} sel::S end
   (their union). Other selector types are an error.
 
 **Global dof numbering.** Fields in a tuple are numbered one after another in tuple order, so the global dof is
-`offset[f] + local`. CG `P1` has one dof block per vertex. DG has one block per cell and basis function. Components are
-interleaved, component fastest. Fixed dofs are part of the numbering. `freedofs`, `fixeddofs` and `dofrange(X, f)`
-expose the partition and the field blocks for block solvers.
+`offset[f] + local`. CG `P1` has one dof block per vertex. DG has one block per cell and basis function. `R` has one
+block for the whole mesh: `dofs[e] = 1:C` on every cell (stored per cell like `P0`, so all dof machinery applies
+unchanged). Components are interleaved, component fastest. Fixed dofs are part of the numbering. `freedofs`,
+`fixeddofs` and `dofrange(X, f)` expose the partition and the field blocks for block solvers.
 
 ## Public API (exports)
 
@@ -116,10 +118,12 @@ vh = transfer(uh, map)                       # P1: midpoint averaging; P0: copy 
 u = Field(mesh, P1, 3; dirichlet = ["wall", "sym" => 2, x -> x[1] ≈ 0])  # selector or selector => component(s)
 u = Field(mesh, P1, 3; dirichlet = Boundary())                          # whole boundary; Boundary(sel): facets selected by sel
 p = Field(mesh, P0)                          # P0 is DG; Field(mesh, P1; dg = true) for DG-P1
+λ = Field(mesh, R)                           # global constant(s), here C = 1 (no dirichlet, no dg); dense row and column in matrices
 X = (u, p); uh = FEFunction(X)               # zero coefficients; FEFunction(X, vec) wraps an existing vector
 interpolate!(uh, x -> (SA[0, 0, 1], 0.0))    # nodal interpolation (P0: centroid); one function per field via tuple
 interpolate!(uh, g; dofs = fixeddofs(X))     # only these dofs (indices into uh.u), e.g. the Dirichlet values
 interpolate!(uh[1], x -> SA[0, 0, 1])        # uh[i]: field i of a multi-field function, coefficients a view into uh.u
+                                             # R fields have no dof points: interpolate! leaves them unchanged (their tuple entry is ignored)
 A = assemble(X, X) do (u, p), (v, q), (; x)  # arity 2: trial first, test second; rows = test dofs
     2μ * ε(u) ⋅ ε(v) - p * div(v) - q * div(u)
 end
@@ -127,19 +131,24 @@ b = assemble(X; on = Boundary("load")) do (v, q), (; x, n); v ⋅ n end
 r = assemble(uh, X) do (u, p), (v, q), _; … end       # FEFunction arguments are evaluated coefficients
 J, r = linearize(uh, X) do (u, p), (v, q), _; … end   # r_i = ∫ f(u_h, ψ_i); J = ∂r/∂u (ForwardDiff); facets too
 e = assemble(uh) do u, (; x); (u - uex(x))^2 end      # arity 0: scalar
-S = sparsity(X, X; on = (Cells(), Interior()))        # union pattern, zero values
+a = assemble(_ -> 1.0, mesh; on = Boundary("inlet"))  # no arguments: f(p) gets the point record only (default degree 2)
+S = sparsity(X, X)                                    # union pattern, zero values; on = (Cells(), Interior(), Boundary()) by default
 assemble!(S, f, X, X; on = Interior())                # accumulate into an existing pattern (error if entry missing)
-linearize!(J, r, f, uh, X)
+assemble!(S, X, X; on = Interior()) do u, v, p; … end # the same with a do-block
+linearize!(J, r, f, uh, X)                            # also linearize!(J, r, uh, X) do … end
 solve!(uh, A, b; solver = \)                 # u_free = solver(A_ff, b_f - A_fc u_fixed), fixed values taken from uh
 writevtk("out", mesh; u = uh, T = Th)        # WriteVTK extension; CG P1 → point data, P0 → cell data, DG P1 → per-cell points; multi-field uh → u1, u2, …
-writevtk("out", mesh; u = uh[1], p = uh[2])  # named fields of a multi-field function
+writevtk("out", mesh; u = uh[1], p = uh[2])  # named fields of a multi-field function; R fields → field data (C values)
 ```
 
 **Integrand rules.**
 - `f(args..., p)`: one evaluated argument per positional argument of `assemble`, plus a point record `p`. For cells
-  `p = (; x, h, cell, tag)`; for facets it is `(; x, h, n, facet, tag)`.
+  `p = (; x, h, cell, tag)`; for facets it is `(; x, h, n, facet, tag)`. The point record is always passed; a
+  `MethodError` from an integrand called with it gets a hint (an error hint registered in `__init__`, no cost in the
+  loop). With a mesh instead of arguments, `assemble(f, mesh)`, it is `f(p)`.
   - `h` is the cell diameter on cells and the facet diameter on facets.
   - `n` is the unit normal, pointing outward on the boundary and from `inside` to `outside` on interior facets.
+- All arguments must live on the same mesh (checked once per call).
 - A basis argument (a `Field` or a tuple of `Field`s) evaluates to shape functions. A coefficient argument (a
   `FEFunction`) evaluates to its values. Either behaves like its **value** in arithmetic (scalar or `SVector`).
   `∇`, `div`, `ε`, `curl` (D ∈ 2, 3) give derivatives. Arbitrary Julia functions of coefficients work, e.g.
@@ -152,7 +161,14 @@ writevtk("out", mesh; u = uh[1], p = uh[2])  # named fields of a multi-field fun
 - Selectors in `Cells(sel)`, `Boundary(sel)`, `Interior(sel)`: predicates act on cell centroids or facet midpoints. In
   `dirichlet`, a bare predicate acts on dof points, while `Boundary(pred)` fixes the dofs of the boundary facets whose
   midpoint satisfies it.
-- `degree` defaults to the sum of the polynomial degrees of all arguments. Raise it for non-polynomial coefficients.
+- `degree` defaults to the sum of the polynomial degrees of all arguments (`R` has degree 0) for vectors and matrices,
+  and to `2·deg + 2` with that sum `deg` for scalars (so `(u - g(x))^2` of `P1` functions gets 4, a mesh alone 2). It
+  does not account for functions of `x` or nonlinear terms; pass `degree` for those.
+- Matrix forms must be bilinear. A term without the trial argument, or a nonlinear one that is not zero at a zero trial
+  function, is an error (its value at a zero trial function is checked in the loop); other nonlinear terms give the
+  derivative at zero. Use `linearize` for nonlinear forms.
+- `R` arguments: value `e_c`, gradient 0. On interior facets both sides hold the same global dofs, so the side
+  derivatives sum up: `jump(λ)` contributes 0 and `avg(λ)` contributes `λ` (as for a CG field across a facet).
 - In multi-field forms, inactive fields are passed as the singleton `Zero()`. The compiler removes those terms, so one
   kernel serves any combination of fields.
 - Integrands run inside threaded loops. They must not call BLAS or other multithreaded code. This is documented on
@@ -165,9 +181,9 @@ writevtk("out", mesh; u = uh[1], p = uh[2])  # named fields of a multi-field fun
 | `geometry.jl` | `geometry(xs::SVector{N,SVector{D}}) -> (; G, vol, h)` | `G::SMatrix{N,D}` holds the rows `∇λ_k`, computed as `J⁺ = (JᵀJ)⁻¹Jᵀ`, `∇λ₁ = -Σ`. `vol = √det(JᵀJ)/d!`. The facet opposite `k` has outward normal `-∇λ_k/‖∇λ_k‖` and measure `d·vol·‖∇λ_k‖`. Works for `d < D`. |
 | `quadrature.jl` | `rule(Val(N), degree) -> (λs::SVector{Q,SVector{N}}, ws::SVector{Q})` | Barycentric points, weights sum to 1. These are compile-time constants (P1 values are the barycentric coordinates themselves). Facet rules come from `rule(Val(N-1), q)` with a zero inserted at the local index. `GrundmannMoeller.grundmann_moeller(T, Val(d), p)` already returns barycentric `SVector{d+1}` points with weights summing to 1. It accepts **odd degrees only**, so even degrees round up, and it has **negative weights from degree 3**. The agent decides whether degree 2 (P1 mass matrices) needs a positive `d+1`-point rule. |
 | `shapes.jl` | `shape(val, grad)`, `Zero()`, two-sided `sides(a, b)`; `∇ div ε curl inside outside jump avg`, `value` | The representation is the agent's choice (an explicit struct or ForwardDiff duals), gated by the allocation and benchmark tests. A result of `Zero` means the entry is skipped. |
-| `spaces.jl` | `Field`, `FEFunction`, `ndofs`, `offsets(X)`, `freedofs`, `fixeddofs`, `dofrange`, `interpolate!`, `dofpoints` | Dirichlet selectors: a facet tag name or number (vertices of those boundary facets) or a predicate on dof points. Requesting `dirichlet` on a DG field is an error. |
+| `spaces.jl` | `Field`, `FEFunction`, `ndofs`, `offsets(X)`, `freedofs`, `fixeddofs`, `dofrange`, `interpolate!`, `dofpoints` | Dirichlet selectors: a facet tag name or number (vertices of those boundary facets) or a predicate on dof points. Requesting `dirichlet` on a DG or `R` field is an error. |
 | `io.jl` | `readmesh(file; D)` | Linear simplices (gmsh types 1, 2, 4); any other element type in the top dimension raises an error. Lower-dimensional groups other than `d-1` are ignored. Without physical groups, all top-dimensional elements are used, untagged. `D` defaults to the number of leading coordinate axes that aren't identically zero (at least `d`). Tests generate meshes with the installed `gmsh` binary and skip when it is missing. |
-| `assembly.jl` | `assemble`, `assemble!`, `sparsity`, `linearize`, `linearize!` | Call integrands as `value(@inline f(args..., p))`, inlined at the call site, so unused gradient work is removed; without it Stokes runs about 3× slower. Skip entries whose result `isa Zero`. Rule degrees must be compile-time constants (`rule(Val(N), Val(p))`), so pass the `degree` keyword through a function barrier. On interior facets, `facetrule` points follow the inside cell's local vertex order: permute them to the outside cell's order by global vertex ids. Shapes are ForwardDiff duals with the outermost tag `ShapeTag`, and Jacobian duals nest inside them. Scattering into CSC starts with a search in the column; a precomputed scatter map is used only if the benchmarks need it. Threading runs over colours with OhMyThreads; one colour is a parallel region. |
+| `assembly.jl` | `assemble`, `assemble!`, `sparsity`, `linearize`, `linearize!` | Call integrands as `value(@inline f(args..., p))`, inlined at the call site, so unused gradient work is removed; without it Stokes runs about 3× slower. Skip entries whose result `isa Zero`. Rule degrees must be compile-time constants (`rule(Val(N), Val(p))`), so pass the `degree` keyword through a function barrier. On interior facets, `facetrule` points follow the inside cell's local vertex order: permute them to the outside cell's order by global vertex ids. Shapes are ForwardDiff duals with the outermost tag `ShapeTag`, and Jacobian duals nest inside them. Scattering into CSC goes through the scatter map of a `Pattern` (built by `sparsity`), else a search in the column. Threading runs over colours with OhMyThreads; one colour is a parallel region, split into one contiguous chunk per thread. Entries that every item writes to (vector entries of `R` test functions, `(R, R)` matrix entries) race under any colouring: on several threads each chunk adds them to its own dense window over the `R` rows and columns (allocated once per call, one per thread), and the windows are added to `A`/`b` after the colours. Other `R` entries (`R` row × other column, other row × `R` column) hit distinct positions within a colour. On one thread everything goes straight to `A`/`b`. |
 
 ## Implemented internals (Phase 1, merged)
 
@@ -189,7 +205,7 @@ Read the docstrings in the source files for details.
   - Also: `Zero()`, `sides(a, b)`, and `value(r)`, which strips `ShapeTag` and keeps `Zero`.
 - **spaces.jl**
   - `fields(X)` returns a tuple of fields.
-  - `ndofs(X)`, `offsets(X)` (one per field), `comps(field)`, `dofpoints(field)`.
+  - `ndofs(X)`, `offsets(X)` (one per field), `comps(field)`, `dofpoints(field)` (empty for `R`).
 
 ## Refinement — Maubach bisection with Diening–Gehring–Storn initialisation
 
@@ -218,21 +234,14 @@ refer to DGS. The full spec, with page references, came out of the refinement re
 ## Tasks and phases
 
 **Queued for the assembly/performance pass** (after the scatter-map decision):
-- The scatter map, the chosen variant of the two.
 - Block colouring for threaded locality.
 - The integrand cost at q2.
-- Assembly-side API polish:
-  - default degree `2·deg + 2` for scalar integrals;
-  - `assemble(f, mesh; on)`;
-  - clear errors for fields on different meshes and for integrands without the point argument;
-  - an `assemble!(f, A, …)` do-block method;
-  - the documentation text from the API-polish task.
-- **Global constant space `R`** (decided): `Field(mesh, R, C = 1)` has `C` global dofs, used as Lagrange multipliers for
-  mean-value or other global constraints. For example, `λ * q + μ * p` in a Stokes form fixes the mean pressure.
-  - Each cell's dofs are the same global ones. Its basis functions have value `e_c` and gradient 0.
-  - Writes to `(row, column)` pairs of other fields stay race-free under the cell colouring. The `(R, R)` block and the
-    `R` entries of vectors get contributions from every cell, so they need a per-thread reduction.
-  - The `sparsity` pattern gets a dense border row and column.
+- With `R` fields every item evaluates the extra (test leaf × trial leaf) pairs of `R`, which costs about 50 % on one
+  thread for P1–P1 Stokes (65 % for a Navier–Stokes `linearize!`); threaded scaling is unaffected.
+- Done in the assembly feature pass: the scatter map (variant B, `Pattern`), the global constant space `R`, the
+  default degree `2·deg + 2` for scalar integrals, `assemble(f, mesh; on)`, the same-mesh check, the integrand
+  errors, the `assemble!`/`linearize!` do-block methods, `sparsity` on boundary facets by default, and the
+  documentation text from the API-polish task.
 - Periodic conditions, through vertex identification in the mesh, then the golf pass.
 
 Soft token budgets are given in brackets; the score counts `src/` and `ext/`.

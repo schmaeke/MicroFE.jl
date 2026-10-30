@@ -153,6 +153,9 @@ end
         ph = interpolate!(FEFunction(Field(m, P0)), h)
         r, mp = refine(m, x -> x[1] < 0.3)
         @test transfer(ph, mp).u == ph.u[mp.parent]
+        # R keeps its values
+        lh = transfer(FEFunction((Field(m, P0), Field(m, R, 2)), [ph.u; 3.0; 4.0]), mp)
+        @test lh.fields[2] isa Field{-1,2} && lh.fields[2].mesh === r && lh.u[end-1:end] == [3.0, 4.0]
         # single field with explicit target fields keeps Dirichlet conditions
         Z = Field(r, P1, 2; dirichlet = x -> x[1] == 0)
         vh = transfer(interpolate!(FEFunction(X[1]), g), mp, Z)

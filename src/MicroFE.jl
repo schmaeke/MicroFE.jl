@@ -11,7 +11,7 @@ using LinearAlgebra, SparseArrays, StaticArrays
 import ForwardDiff, GrundmannMoeller, OhMyThreads
 
 export Mesh, cubemesh, submesh, boundarymesh, readmesh, refine, transfer, writevtk
-export P0, P1, Field, FEFunction, interpolate!, freedofs, fixeddofs, dofrange
+export P0, P1, R, Field, FEFunction, interpolate!, freedofs, fixeddofs, dofrange
 export Cells, Interior, Boundary, assemble, assemble!, sparsity, linearize, linearize!, solve!
 export ∇, ε, curl, inside, outside, jump, avg, upwind
 
