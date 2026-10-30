@@ -50,8 +50,8 @@ parent's linear function evaluated at the new vertices, which is exact (nested s
 children. Multi-field functions transfer field by field.
 
 `X` are the fields on the refined mesh (a field or tuple matching `uh`). By default they are rebuilt with the same
-element, components and continuity, but **without Dirichlet conditions**; pass `X` to keep them, e.g.
-`transfer(uh, map, Field(map.mesh, P1; dirichlet = "wall"))`.
+element, components, continuity and Dirichlet specification (re-evaluated on the refined mesh); pass `X` to change
+them.
 """
 function transfer(uh, r, X = rebuild(uh.fields, r.mesh))
     vh = FEFunction(X)
@@ -64,7 +64,7 @@ function transfer(uh, r, X = rebuild(uh.fields, r.mesh))
 end
 
 rebuild(X::Tuple, m) = rebuild.(X, (m,))
-rebuild(::Field{K,C,G}, m) where {K,C,G} = Field(m, P{K}(), C; dg = G)
+rebuild(X::Field{K,C,G}, m) where {K,C,G} = Field(m, P{K}(), C; dg = G, dirichlet = X.dirichlet)
 
 # local dof values `U` of a parent cell with vertices `xs`, evaluated on the child with vertices `ys`
 # (barycentric coordinates of the parent at y: λ = G (y - centroid) + 1/N)

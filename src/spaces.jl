@@ -28,11 +28,12 @@ Dof numbering: CG `P1` dof `C(v-1)+c` at vertex `v`; DG `P1` dof `C(N(e-1)+k-1)+
 The concrete type `Field{K,C,DG}` depends on the values of `C` and `dg`; called with constants (as is usual), the
 constructor is inferred inside the calling function.
 """
-struct Field{K,C,DG,L,M<:Mesh}
+struct Field{K,C,DG,L,M<:Mesh,S}
     mesh::M
     dofs::Vector{SVector{L,Int32}}
     n::Int
     fixed::Vector{Int32}
+    dirichlet::S
 end
 
 @inline Field(m::Mesh, k::P, C = 1; dg = k == P0, dirichlet = nothing) = field(m, k, Val(C), Val(dg), dirichlet)
@@ -42,7 +43,7 @@ function field(m::Mesh{D,N}, ::P{K}, ::Val{C}, ::Val{G}, s) where {D,N,K,C,G}
     G && s !== nothing && throw(ArgumentError("strong Dirichlet conditions need a continuous field; impose them weakly (as a boundary form) on DG fields"))
     L = K < 1 ? C : N * C
     ds = [G ? L * (e - 1) .+ SVector{L}(1:L) : vec(SVector{C}(1:C) .+ C * c' .- C) for (e, c) in enumerate(m.cells)]
-    X = Field{K,C,G,L,typeof(m)}(m, ds, maximum(maximum, ds), Int32[])
+    X = Field{K,C,G,L,typeof(m),typeof(s)}(m, ds, maximum(maximum, ds), Int32[], s)
     append!(X.fixed, unique!(sort!(fix(X, s))))
     X
 end

@@ -61,11 +61,12 @@ struct Mesh{D,N,T}                      # src/mesh.jl
     gen::Vector{UInt8}                  # bisections per cell (refinement state; 0 for constructed meshes)
 end
 struct P{K} end; const P0 = P{0}(); const P1 = P{1}()
-struct Field{K,C,DG,L,M<:Mesh}           # src/spaces.jl; L = (K == 0 ? 1 : N) * C local dofs
+struct Field{K,C,DG,L,M<:Mesh,S}         # src/spaces.jl; L = (K == 0 ? 1 : N) * C local dofs
     mesh::M
     dofs::Vector{SVector{L,Int32}}      # cell → field-local dofs; local order: component fastest, then vertex
     n::Int                              # number of dofs of this field
     fixed::Vector{Int32}                # sorted field-local Dirichlet dofs
+    dirichlet::S                        # the Dirichlet specification, so transfer can rebuild the field
 end
 struct FEFunction{F,V}                  # F: Field or tuple of Fields, V: coefficient vector over all fields
     fields::F

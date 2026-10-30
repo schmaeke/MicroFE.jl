@@ -144,7 +144,7 @@ end
             uh = @inferred transfer(uh, mp)
         end
         Y = uh.fields
-        @test Y[1].mesh === r && isempty(Y[1].fixed) && Y[1] isa Field{1,2,false} && Y[2] isa Field{0,1,true} && Y[3] isa Field{1,2,true}
+        @test Y[1].mesh === r && Y[1].fixed == Field(r, P1, 2; dirichlet = x -> x[1] == 0).fixed && !isempty(Y[1].fixed) && Y[1] isa Field{1,2,false} && Y[2] isa Field{0,1,true} && Y[3] isa Field{1,2,true}
         @test ndofs(Y) == length(uh.u)
         ex = interpolate!(FEFunction(Y), x -> (g(x), h(x), 2g(x)))
         @test uh.u[dofrange(Y, 1)] ≈ ex.u[dofrange(Y, 1)]
