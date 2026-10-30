@@ -1,46 +1,131 @@
 # T3 — evaluated shape functions and coefficients, Zero algebra, differential and facet operators. Contract: DESIGN.md.
+#
+# Representation: an evaluated argument is a ForwardDiff dual number with the private tag `ShapeTag` (value = function
+# value, partials = gradient); vector fields are `SVector`s of such duals. Arithmetic and arbitrary Julia functions act
+# on the value for free (the unused partials are dead code and get eliminated), and `∇` reads the partials, so ∇ of any
+# expression of arguments (u[2], 2u + v, u * v, …) is the chain-rule gradient. `ShapeTag` is ordered outside every other
+# tag, so coefficient values that are themselves duals (Jacobians w.r.t. element dofs) nest inside.
+
+import Base: +, -, *, /, ^, adjoint, transpose, getindex, div
+import LinearAlgebra: dot, cross, tr
+import ForwardDiff: Dual, ≺
+
+struct ShapeTag end
+≺(::Type{ShapeTag}, ::Type) = false
+≺(::Type, ::Type{ShapeTag}) = true
+≺(::Type{ShapeTag}, ::Type{ShapeTag}) = false
 
 """
-    ∇(u)
+    shape(val, grad)
 
-Gradient of a shape function or coefficient: a vector for scalar fields, a `C × D` matrix for vector fields.
+Evaluated argument with value `val` and gradient `grad`: a scalar with an `SVector{D}` gradient, or an `SVector{C}`
+with a `C × D` gradient matrix. Entries may be `ForwardDiff.Dual`s. Behaves like its value in arithmetic; `∇`, `div`,
+`ε`, `curl` give derivatives.
 """
-function ∇ end
-
-"""
-    ε(u)
-
-Symmetric gradient `(∇u + ∇uᵀ)/2` of a vector field.
-"""
-function ε end
+shape(v, g::SVector) = Dual{ShapeTag}(v, Tuple(g))
+shape(v::SVector, g::SMatrix) = SVector(ntuple(i -> shape(v[i], g[i, :]), length(v)))
 
 """
-    curl(u)
+    value(r)
 
-Curl of a vector field (`D = 3`), or the scalar rotation (`D = 2`).
+Plain value of an integrand result (drops the gradients carried by evaluated arguments); `Zero()` stays `Zero()`.
 """
-function curl end
+value(r) = ForwardDiff.value(ShapeTag, r)
+
+"""
+    Zero()
+
+Inactive field of a multi-field form. Linear operations on it give `Zero()` and sums drop it, so the compiler removes
+those terms; an integrand result of `Zero()` is skipped.
+"""
+struct Zero end
+
+const PlainValue = Union{Number,AbstractArray}
+for f in (:*, :/, :dot, :cross)
+    @eval $f(::Zero, ::Any) = Zero()
+    @eval $f(::PlainValue, ::Zero) = Zero()
+end
++(a::PlainValue, ::Zero) = a
++(::Zero, b) = b
+-(a::PlainValue, ::Zero) = a
+-(::Zero, b) = -b
+for f in (:+, :-, :adjoint, :transpose, :tr, :∇, :curl, :inside, :outside)
+    @eval $f(z::Zero) = z
+end
+getindex(z::Zero, _...) = z
+
+"""
+    sides(a, b)
+
+Two-sided argument on an interior facet (`a` inside, `b` outside; either may be `Zero()`). Arithmetic on it is an
+error: use [`inside`](@ref), [`outside`](@ref), [`jump`](@ref) or [`avg`](@ref). Derivatives act on both sides.
+"""
+struct Sides{A,B}
+    a::A
+    b::B
+end
+const sides = Sides
 
 """
     inside(u), outside(u)
 
 Trace of `u` from the cell the normal points out of (`inside`) or into (`outside`) on an interior facet.
 """
-function inside end
+inside(s::Sides) = s.a
 
 """
     outside(u)
 
 See [`inside`](@ref).
 """
-function outside end
+outside(s::Sides) = s.b
 
 """
     jump(u) = inside(u) - outside(u)
 """
-function jump end
+jump(u) = inside(u) - outside(u)
 
 """
     avg(u) = (inside(u) + outside(u)) / 2
 """
-function avg end
+avg(u) = (inside(u) + outside(u)) / 2
+
+for f in (:∇, :div, :ε, :curl)
+    @eval $f(s::Sides) = Sides($f(s.a), $f(s.b))
+end
+for f in (:+, :-, :*, :/, :^, :dot, :cross)
+    @eval $f(::Sides, ::Any) = sidesError()
+    @eval $f(::PlainValue, ::Sides) = sidesError()
+end
+-(::Sides) = sidesError()
+sidesError() = error("A two-sided argument on an interior facet needs inside(u), outside(u), jump(u) or avg(u) before arithmetic.")
+
+"""
+    ∇(u)
+
+Gradient of a shape function or coefficient: a vector for scalar fields, a `C × D` matrix for vector fields. Also works
+for expressions of arguments, e.g. `∇(u[1])` or `∇(u * v)`.
+"""
+∇(u::Dual{ShapeTag}) = SVector(u.partials.values)
+∇(u::SVector) = hcat(∇.(u)...)'
+
+"""
+    ε(u)
+
+Symmetric gradient `(∇u + ∇uᵀ)/2` of a vector field.
+"""
+ε(u) = (g = ∇(u); (g + g') / 2)
+
+"""
+    div(u)
+
+Divergence `tr(∇u)` of a vector field with as many components as space dimensions.
+"""
+div(u) = tr(∇(u))
+
+"""
+    curl(u)
+
+Curl of a vector field (`D = 3`), or the scalar rotation (`D = 2`).
+"""
+curl(u) = (g = ∇(u); size(g, 1) < 3 ? g[2, 1] - g[1, 2] : SA[g[3, 2] - g[2, 3], g[1, 3] - g[3, 1], g[2, 1] - g[1, 2]])
