@@ -20,7 +20,7 @@ It holds the contracts, the API and the task list.
 - **Internals** may be terse: short local names, comprehensions, broadcasting, dispatch, `Val` and static sizes. Never
   golf in a way that costs type stability or speed.
 - **Use packages instead of reimplementing.** Allowed: Julia stdlibs, StaticArrays, ForwardDiff, GrundmannMoeller,
-  OhMyThreads, and (extensions only) Gmsh and WriteVTK. Finite element, mesh or assembly frameworks (Ferrite, Gridap,
+  OhMyThreads, and (extensions only) WriteVTK. Finite element, mesh or assembly frameworks (Ferrite, Gridap,
   …) are banned from `src/` and `ext/`; Ferrite appears only in `bench/` as the reference.
 - **Never add, remove, update or instantiate packages yourself.** That includes editing `[deps]`. Propose it with a
   reason and wait for the maintainers.
@@ -46,4 +46,4 @@ It holds the contracts, the API and the task list.
   relevant.
 - Commit to your own branch. End messages with `Assisted-by: <model name> <noreply@anthropic.com>`; never use
   `Co-Authored-By` and never add session links or IDs.
-- Development targets Julia 1.12; `compat` allows 1.10.
+- Develop with the installed Julia (1.13); `compat` allows 1.10. Never install another Julia version.

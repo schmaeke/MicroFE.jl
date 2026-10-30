@@ -8,11 +8,14 @@ Integration domains. `sel` restricts to a tag number, a tag name, or a predicate
 struct Cells{S}
     sel::S
 end
-struct Interior end
+struct Interior{S}
+    sel::S
+end
 struct Boundary{S}
     sel::S
 end
 Cells() = Cells(nothing)
+Interior() = Interior(nothing)
 Boundary() = Boundary(nothing)
 
 """

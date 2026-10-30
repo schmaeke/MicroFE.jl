@@ -16,7 +16,10 @@ contract that turns out wrong is reported back, decided by the maintainers, and 
 - Coefficients: `FEFunction`s (current or old states, other fields) and plain Julia functions of `x`.
 - Strong Dirichlet conditions (CG only) through fixed dofs. Weak conditions are written by the user as boundary forms.
 - Periodic conditions: CG dof identification (phase 3).
-- Meshes: Kuhn triangulation of boxes (any `d`) and Gmsh import (extension), with physical groups mapped to tags.
+- Meshes: Kuhn triangulation of boxes (any `d`), and Gmsh import through a thin reader of msh 4.1 ASCII files in
+  `src/io.jl` (no Gmsh.jl dependency). Physical groups of dimension `d` become cell tags. Physical groups of dimension
+  `d-1` become facet tags, so boundary regions (and internal interfaces) defined in gmsh can carry conditions and
+  integrals. Physical names map to tags.
 - Local, conforming refinement without hanging nodes, using bisection. One code path serves every conforming input
   mesh in every dimension. Fields transfer from parent to children.
 - VTK output (extension, `d ≤ 3`).
@@ -68,9 +71,25 @@ struct FEFunction{F,V}                  # F: Field or tuple of Fields, V: coeffi
     u::V
 end
 struct Cells{S}    sel::S end           # domains; sel: nothing | tag | name | predicate on the centroid
-struct Interior    end
+struct Interior{S} sel::S end
 struct Boundary{S} sel::S end
 ```
+
+**Mesh constructor:** `Mesh(x, cells; ctag = zeros, facettags = [], names = Dict())`.
+- `x` is a vector of `SVector{D}` (or a `D × nv` matrix) and `cells` a vector of `SVector{N}` (or an `N × nc` matrix).
+- `facettags` is a collection of `vertices => tag` pairs that tag boundary or interior facets; vertex order doesn't
+  matter.
+- The constructor computes `fcell`, `floc`, `ftag` and the colourings. It raises an error for non-conforming input (a
+  facet shared by more than two cells) and for tagged facets that don't exist.
+- Within each cell the vertex order is kept, while vertex and cell numbering may change.
+
+**Mesh helpers (from `mesh.jl`, used by all later tasks):**
+- `coords(m, c)` returns `SVector{N,SVector{D,T}}`.
+- `facetverts(m, f)` returns `SVector{N-1,Int32}`: the vertices of the first adjacent cell, without the opposite one,
+  in that cell's order.
+- `selectcells(m, sel)` returns the selected cell ids (`Vector{Int32}`).
+- `selectfacets(m, sel; boundary::Bool)` returns the selected boundary or interior facet ids.
+- `sel` is `nothing` (all), a tag number, a tag name, or a predicate on centroids or midpoints.
 
 The refinement algorithm may need per-cell or per-vertex state, such as a generation or vertex colours. That state
 will be added to `Mesh` as a contract change once the algorithm is fixed (see Refinement).
@@ -83,8 +102,8 @@ expose the partition and the field blocks for block solvers.
 ## Public API (exports)
 
 ```julia
-mesh = cubemesh(0:0.1:1, 0:0.1:1, 0:0.1:1)   # Kuhn triangulation, any number of ranges; boundary tags "x-", "x+", "y-", …
-mesh = readmesh("file.msh")                  # Gmsh extension: file or current gmsh model; physical groups → tags/names
+mesh = cubemesh(0:0.1:1, 0:0.1:1, 0:0.1:1)   # Kuhn triangulation, any number of ranges; boundary tags "x1-", "x1+", "x2-", …
+mesh = readmesh("file.msh"; D = 2)           # msh 4.1 ASCII; physical groups of dim d → cell tags, dim d-1 → facet tags
 mesh, map = refine(mesh, marked)             # marked: cell indices, Bool vector, or predicate on centroids; conforming
 vh = transfer(uh, map)                       # P1: midpoint averaging; P0: copy to children
 u = Field(mesh, P1, 3; dirichlet = ["wall", "sym" => 2, x -> x[1] ≈ 0])  # selector or selector => component(s)
@@ -127,9 +146,10 @@ writevtk("out", uh)                          # WriteVTK extension
 | File | Provides | Notes |
 |---|---|---|
 | `geometry.jl` | `geometry(xs::SVector{N,SVector{D}}) -> (; G, vol, h)` | `G::SMatrix{N,D}` holds the rows `∇λ_k`, computed as `J⁺ = (JᵀJ)⁻¹Jᵀ`, `∇λ₁ = -Σ`. `vol = √det(JᵀJ)/d!`. The facet opposite `k` has outward normal `-∇λ_k/‖∇λ_k‖` and measure `d·vol·‖∇λ_k‖`. Works for `d < D`. |
-| `quadrature.jl` | `rule(Val(N), degree) -> (λs::SVector{Q,SVector{N}}, ws::SVector{Q})` | Barycentric points, weights sum to 1. These are compile-time constants (P1 values are the barycentric coordinates themselves). Facet rules come from `rule(Val(N-1), q)` with a zero inserted at the local index. |
+| `quadrature.jl` | `rule(Val(N), degree) -> (λs::SVector{Q,SVector{N}}, ws::SVector{Q})` | Barycentric points, weights sum to 1. These are compile-time constants (P1 values are the barycentric coordinates themselves). Facet rules come from `rule(Val(N-1), q)` with a zero inserted at the local index. `GrundmannMoeller.grundmann_moeller(T, Val(d), p)` already returns barycentric `SVector{d+1}` points with weights summing to 1. It accepts **odd degrees only**, so even degrees round up, and it has **negative weights from degree 3**. The agent decides whether degree 2 (P1 mass matrices) needs a positive `d+1`-point rule. |
 | `shapes.jl` | `shape(val, grad)`, `Zero()`, two-sided `sides(a, b)`; `∇ div ε curl inside outside jump avg`, `value` | The representation is the agent's choice (an explicit struct or ForwardDiff duals), gated by the allocation and benchmark tests. A result of `Zero` means the entry is skipped. |
 | `spaces.jl` | `Field`, `FEFunction`, `ndofs`, `offsets(X)`, `freedofs`, `fixeddofs`, `dofrange`, `interpolate!`, `dofpoints` | Dirichlet selectors: a facet tag name or number (vertices of those boundary facets) or a predicate on dof points. Requesting `dirichlet` on a DG field is an error. |
+| `io.jl` | `readmesh(file; D)` | Linear simplices (gmsh types 1, 2, 4); any other element type in the top dimension raises an error. Lower-dimensional groups other than `d-1` are ignored. Without physical groups, all top-dimensional elements are used, untagged. `D` defaults to the number of leading coordinate axes that aren't identically zero (at least `d`). Tests generate meshes with the installed `gmsh` binary and skip when it is missing. |
 | `assembly.jl` | `assemble`, `assemble!`, `sparsity`, `linearize`, `linearize!` | Scattering into CSC starts with a search in the column; a precomputed scatter map is used only if the benchmarks need it. Threading runs over colours with OhMyThreads; one colour is a parallel region. |
 
 ## Refinement — algorithm decision pending verification
@@ -151,17 +171,16 @@ The preferred candidate is Diening–Gehring–Storn, once the paper confirms it
 Soft token budgets are given in brackets; the score counts `src/` and `ext/`.
 
 - **Phase 1 (parallel):**
-  - T1 `mesh.jl`: struct, topology, colouring, ordering, `cubemesh` (~900)
+  - T1 + T4 `mesh.jl` and `spaces.jl`: one agent, because spaces need the mesh topology (~900 + ~700)
   - T2 `geometry.jl` + `quadrature.jl` (~300)
   - T3 `shapes.jl` (~700)
-  - T4 `spaces.jl` (~700)
 - **Phase 2:**
   - T5 `assembly.jl`: sequential first, then threaded (~1200)
   - T6 `linearize` (~300)
   - T7 `refine.jl` + `transfer`, after the algorithm decision (~800)
 - **Phase 3 (parallel):**
   - T8 `solve.jl` + periodic (~300)
-  - T9 extensions: Gmsh, VTK (~400)
+  - T9 `io.jl` Gmsh reader (~400), VTK extension (~200)
   - T10 verification suite: manufactured-solution convergence for CG/DG Poisson in d = 1…4, elasticity, stabilised
     P1–P1 Stokes, Newton for p-Laplace, Laplace–Beltrami on a surface, refinement conformity
   - T11 `bench/`: Ferrite reference for 3D Poisson and elasticity, thread scaling

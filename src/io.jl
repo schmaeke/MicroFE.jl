@@ -1,9 +1,11 @@
-# T9 — entry points implemented by package extensions.
+# T9 — Gmsh import (thin msh 4.1 ASCII reader) and the VTK entry point implemented by the WriteVTK extension.
 
 """
-    readmesh(file_or_model; D)
+    readmesh(file; D)
 
-Read a linear simplex mesh from Gmsh, with physical groups as cell and facet tags. Requires `using Gmsh`.
+Read a linear simplex mesh from a Gmsh msh 4.1 ASCII file. Physical groups of the mesh dimension `d` become cell tags,
+groups of dimension `d-1` become facet tags (boundary regions or internal interfaces); physical names become tag
+names usable in `dirichlet`, `Cells`, `Boundary` and `Interior`.
 """
 function readmesh end
 
