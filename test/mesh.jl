@@ -77,6 +77,16 @@ end
     @test (@inferred selectcells(m, x -> x[2] < 0.5)) == findall(c -> mid(coords(m, c))[2] < 0.5, eachindex(m.cells))
     @test length(@inferred selectfacets(m, nothing; boundary = true)) == 4
     @test length(selectfacets(m, x -> x[1] > 0.5; boundary = false)) == 2
+    # vectors of selectors select the union
+    @test selectcells(m, [1, 3]) == sort(selectcells(m, 1) ∪ selectcells(m, 3))
+    @test (@inferred selectcells(m, [x -> x[2] < 0.5, 3, 4])) == sort(selectcells(m, x -> x[2] < 0.5) ∪ selectcells(m, 3) ∪ selectcells(m, 4))
+    @test selectfacets(m, ["bottom", 8]; boundary = false) == selectfacets(m, 8; boundary = false)
+    @test selectfacets(m, ["bottom", x -> x[1] < 0.1]; boundary = true) == sort(selectfacets(m, "bottom"; boundary = true) ∪ selectfacets(m, x -> x[1] < 0.1; boundary = true))
+    @test isempty(selectcells(m, []))
+    @test_throws "unknown selector" selectcells(m, :bottom)
+    @test_throws "unknown tag name" selectfacets(m, ["bottom", "top"]; boundary = true)
+    # unused vertices do not enter the bounding box (NaN or far away)
+    @test length(Mesh([SA[0.0, 0], SA[1.0, 0], SA[0.0, 1], SA[NaN, NaN]], [SA[1, 2, 3]]).x) == 3
     # errors
     @test_throws ErrorException Mesh(x, cells; facettags = [(1, 6) => 1])
     @test_throws ErrorException Mesh([x; [SA[0.5, -0.5], SA[0.5, -1]]], [cells; [SA[3, 1, 7], SA[1, 3, 8]]])
@@ -87,6 +97,60 @@ end
     @test occursin("with 4 cells", sprint(show, m))
 end
 
+
+@testset "cubemesh(n...)" begin
+    m = @inferred cubemesh(4, 2)
+    @test m.x == cubemesh(0:0.25:1, 0:0.5:1).x && m.cells == cubemesh(0:0.25:1, 0:0.5:1).cells && m.fnames == cubemesh(0:1, 0:1).fnames
+    @test length(cubemesh(3).cells) == 3 && length(cubemesh(1, 1, 1, 1).cells) == 24
+end
+
+@testset "submesh and boundarymesh" begin
+    cvol(m) = sum(c -> vol(coords(m, c)), eachindex(m.cells))
+    fvol(m, t) = sum((vol(m.x[facetverts(m, f)]) for f in eachindex(m.fcell) if m.fcell[f][2] == 0 && m.ftag[f] == t); init = 0.0)
+    # L-shape from a square: tags kept, the cut is untagged or gets a new tag
+    sq = cubemesh(4, 4)
+    sq.ctag .= [1 + (mid(coords(sq, c))[2] > 0.5) for c in eachindex(sq.cells)]
+    sq.cnames["top"] = 2
+    sq.ftag[[f for f in eachindex(sq.fcell) if sq.fcell[f][2] > 0 && all(v -> sq.x[v][2] == 0.25, facetverts(sq, f))]] .= 9
+    keep(x) = !(x[1] > 0.5 && x[2] < 0.5)
+    L = @inferred submesh(sq, keep)
+    @test L isa Mesh{2,3,Float64} && length(L.cells) == 24 && length(L.x) == 21 && cvol(L) ≈ 0.75
+    @test L.cnames == sq.cnames && L.fnames == sq.fnames && count(==(2), L.ctag) == 16 && count(==(1), L.ctag) == 8
+    @test fvol(L, 1) ≈ 1 && fvol(L, 2) ≈ 0.5 && fvol(L, 3) ≈ 0.5 && fvol(L, 4) ≈ 1 && fvol(L, 0) ≈ 1
+    @test sum(vol(L.x[facetverts(L, f)]) for f in findall(==(9), L.ftag)) ≈ 0.5   # the interior interface where it survives
+    # the cells (vertex order, generation, tag) are those of the square
+    key(m, c) = (m.x[m.cells[c]], m.gen[c], m.ctag[c])
+    @test Set(key(L, c) for c in eachindex(L.cells)) == Set(key(sq, c) for c in selectcells(sq, keep))
+    Lc = submesh(sq, keep; newboundary = "cut")
+    @test Lc.fnames["cut"] == 10 && fvol(Lc, 10) ≈ 1 && fvol(Lc, 0) == 0 && !haskey(sq.fnames, "cut")
+    @test fvol(submesh(sq, keep; newboundary = 7), 7) ≈ 1 && fvol(submesh(sq, keep; newboundary = "x1+"), 2) ≈ 1.5
+    # other selections: indices, Bool vector, tags and names
+    @test submesh(sq, findall(c -> keep(mid(coords(sq, c))), eachindex(sq.cells))).cells == L.cells
+    @test submesh(sq, [keep(mid(coords(sq, c))) for c in eachindex(sq.cells)]).cells == L.cells
+    @test cvol(submesh(sq, "top")) ≈ 0.5 && cvol(submesh(sq, [1, "top"])) ≈ 1
+    # refinement continues where the square's refinement state left off
+    r, _ = refine(L, eachindex(L.cells))
+    r, _ = refine(r, c -> norm(c - SA[0.5, 0.5]) < 0.2)
+    @test cvol(r) ≈ 0.75 && fvol(r, 0) ≈ 1 && fvol(r, 2) ≈ 0.5 && all(c -> vol(coords(r, c)) > 0, eachindex(r.cells))
+    # uniform refinement of the L-shape gives the cells of the uniformly refined square there
+    rs, rL = refine(sq, eachindex(sq.cells))[1], refine(L, eachindex(L.cells))[1]
+    @test Set(key(rL, c) for c in eachindex(rL.cells)) == Set(key(rs, c) for c in selectcells(rs, keep))
+    # boundary of a 3D box: a closed surface with the facet tags as cell tags
+    b = @inferred boundarymesh(cubemesh(2, 2, 2))
+    @test b isa Mesh{3,3,Float64} && length(b.cells) == 48 && length(b.x) == 26 && all(f -> f[2] > 0, b.fcell)
+    @test cvol(b) ≈ 6 && b.cnames == cubemesh(1, 1, 1).fnames && isempty(b.fnames) && all(==(0), b.gen)
+    @test all(c -> all(v -> b.x[v][1] == 0, b.cells[c]), selectcells(b, "x1-")) && length(selectcells(b, "x1-")) == 8
+    @test cvol(boundarymesh(cubemesh(2, 2, 2), ["x1-", 2])) ≈ 2
+    # projected onto the sphere, and refined
+    c = cubemesh(range(-1, 1, 5), range(-1, 1, 5), range(-1, 1, 5))
+    s = boundarymesh(c)
+    s.x .= normalize.(s.x)
+    @test all(x -> norm(x) ≈ 1, s.x) && 0.9 * 4π < cvol(s) < 4π
+    r, _ = refine(s, eachindex(s.cells))
+    @test all(f -> f[2] > 0, r.fcell) && length(r.cells) ≥ 2length(s.cells) && cvol(r) ≈ cvol(s)
+    # a boundary mesh of a 2D mesh is a curve
+    @test sum(c -> vol(coords(boundarymesh(L), c)), eachindex(boundarymesh(L).cells)) ≈ 4
+end
 
 @testset "colour counts, 3D" begin
     m = cubemesh(0:0.1:1, 0:0.1:1, 0:0.1:1)

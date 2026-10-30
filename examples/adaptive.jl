@@ -12,19 +12,15 @@ const α = 2 / 3
 u(x) = norm(x)^α * sin(α * θ(x))
 ∇u(x) = α * norm(x)^(α - 1) * SA[sin((α - 1) * θ(x)), cos((α - 1) * θ(x))]
 
-# L-shape (-1, 1)² \ [0, 1) × (-1, 0]: a square mesh without the cells of the fourth quadrant. The new mesh has no
-# boundary tags, so its boundary facets all carry the tag 0 ("untagged"), which selects the whole boundary below.
-function lshape(n)
-    square = cubemesh(range(-1, 1, length = 2n + 1), range(-1, 1, length = 2n + 1))
-    keep = [c for c in square.cells if !(sum(square.x[c])[1] > 0 && sum(square.x[c])[2] < 0)]
-    Mesh(square.x, keep)
-end
+# L-shape (-1, 1)² \ [0, 1) × (-1, 0]: the cells of a square mesh outside the fourth quadrant (selected by their
+# centroids). The submesh keeps the boundary tags of the square; the new boundary facets would be untagged.
+lshape(n) = submesh(cubemesh(range(-1, 1, 2n + 1), range(-1, 1, 2n + 1)), x -> !(x[1] > 0 && x[2] < 0))
 
 # Galerkin solution with Dirichlet data u on the whole boundary; returns the solution and its energy error
 function laplace(mesh)
-    X = Field(mesh, P1; dirichlet = 0)                         # 0 = the untagged boundary facets, i.e. all of them
+    X = Field(mesh, P1; dirichlet = Boundary())
     A = assemble((u, v, _) -> ∇(u) ⋅ ∇(v), X, X)
-    uh = interpolate!(FEFunction(X), u)
+    uh = interpolate!(FEFunction(X), u; dofs = fixeddofs(X))
     solve!(uh, A, zeros(size(A, 1)))
     uh, sqrt(assemble((w, (; x)) -> sum(abs2, ∇(w) - ∇u(x)), uh; degree = 4))
 end

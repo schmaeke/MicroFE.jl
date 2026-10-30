@@ -72,8 +72,8 @@ computed after the renumbering.
 """
 function mesh(x::AbstractVector{SVector{D,T}}, c::AbstractVector{<:SVector{N}}; ctag = zeros(length(c)), facettags = (), cnames = Dict(), fnames = Dict(),
               colors = nothing, gen = zeros(length(c))) where {D,T,N}
-    # Morton key of a point in the bounding box, 60 bits in total
-    lo, hi = (reduce((a, b) -> f.(a, b), x) for f in (min, max))
+    # Morton key of a point in the bounding box of the used vertices, 60 bits in total
+    lo, hi = (reduce((a, b) -> f.(a, b), (x[v] for e in c for v in e)) for f in (min, max))
     key(p) = (q = floor.(Int, (p - lo) ./ (hi - lo .+ 1e-300) * 2^(60 ÷ D)); sum(q[b % D + 1] >> (b ÷ D) % 2 * 2^b for b in 0:59))
     p = sortperm([key(sum(x[e]) / N) for e in c])
     # vertices numbered by first use
@@ -131,30 +131,35 @@ mid(p) = sum(p) / length(p)
 """
     selectcells(m, sel)
 
-Ids of the cells selected by `sel`: `nothing` (all), a tag number, a tag name, or a predicate on the cell centroid.
+Ids of the cells selected by `sel`: `nothing` (all), a cell tag number, a tag name, a predicate `x -> Bool` on the
+cell centroid, or a vector of these (their union).
 """
 selectcells(m, s) = select(m.cnames, s, eachindex(m.cells), m.ctag, c -> mid(coords(m, c)))
 
 """
     selectfacets(m, sel; boundary::Bool)
 
-Ids of the boundary (`boundary = true`) or interior facets selected by `sel`: `nothing` (all), a tag number, a tag
-name, or a predicate on the facet midpoint.
+Ids of the boundary (`boundary = true`) or interior facets selected by `sel`: `nothing` (all), a facet tag number, a
+tag name, a predicate `x -> Bool` on the facet midpoint, or a vector of these (their union).
 """
 selectfacets(m, s; boundary::Bool) = select(m.fnames, s, findall(f -> (f[2] < 1) == boundary, m.fcell), m.ftag, f -> mid(m.x[facetverts(m, f)]))
 
 function select(n, s, is, tags, p)
+    s isa AbstractVector && return unique!(sort!(Int32[i for r in s for i in select(n, r, is, tags, p)]))
     t = get(n, s, s)
     t isa AbstractString && error("unknown tag name \"$s\"; known names: $(join(keys(n), ", "))")
+    t isa Union{Nothing,Integer,Function} || error("unknown selector $(repr(s)): use nothing (all), a tag number, a tag name, a predicate x -> Bool, or a vector of these")
     Int32[i for i in is if t === nothing || (t isa Integer ? tags[i] == t : t(p(i)))]
 end
 
 """
     cubemesh(ranges...)
+    cubemesh(n...)
 
 Kuhn (Freudenthal) triangulation of the tensor grid `ranges[1] × ranges[2] × …` into `d!` simplices per box, for any
-number of ranges `d`. Boundary facets are tagged `"x1-"`, `"x1+"`, `"x2-"`, … (tags 1, 2, 3, …), where `-` is the
-face of smallest coordinate. Refinement is initialised with the Kuhn vertex colouring (grid index sum mod `d+1`).
+number of ranges `d`. With integers, the unit box `[0, 1]^d` with `n[k]` intervals in direction `k`, e.g.
+`cubemesh(8, 8)`. Boundary facets are tagged `"x1-"`, `"x1+"`, `"x2-"`, … (tags 1, 2, 3, …), where `-` is the face of
+smallest coordinate. Refinement is initialised with the Kuhn vertex colouring (grid index sum mod `d+1`).
 """
 function cubemesh(r::Vararg{AbstractVector,d}) where {d}
     n = length.(r)
@@ -167,4 +172,45 @@ function cubemesh(r::Vararg{AbstractVector,d}) where {d}
         m.ftag[selectfacets(m, x -> x[k] ≈ extrema(r[k])[s]; boundary = true)] .= m.fnames["x$k$("-+"[s])"] = 2k - 2 + s
     end
     m
+end
+
+cubemesh(n::Integer, r::Integer...) = cubemesh(map(k -> range(0, 1, k + 1), (n, r...))...)
+
+"""
+    submesh(mesh, cells; newboundary = 0)
+
+Mesh of the selected `cells` of `mesh`: cell indices, a `Bool` vector, or a selector as for [`Cells`](@ref) (a cell
+tag number or name, a predicate on cell centroids, or a vector of these; as in [`refine`](@ref), a vector of integers
+means cell indices, not tag numbers, so select several tags by their names). Cell tags, the tags of the facets that remain
+(boundary and interior) and the tag names are kept, and so is the refinement state, so refining the submesh gives the
+same cells as refining `mesh` there.
+
+Facets that were interior and become boundary facets get the facet tag `newboundary`: a tag number (default 0,
+untagged) or a name, which is added to the facet names with a new tag number if it is not one already. For example,
+`submesh(square, x -> !(x[1] > 0 && x[2] < 0); newboundary = "cut")` cuts an L-shape out of a square mesh.
+"""
+function submesh(m::Mesh, s; newboundary = 0)
+    k, fn = falses(length(m.cells)), copy(m.fnames)
+    k[s isa AbstractVector{<:Integer} ? s : selectcells(m, s)] .= true
+    t = newboundary isa AbstractString ? get!(fn, newboundary, max(maximum(m.ftag), values(fn)...) + 1) : newboundary
+    q(e) = e > 0 && k[e]
+    mesh(m.x, m.cells[k]; colors = false, gen = m.gen[k], ctag = m.ctag[k], cnames = copy(m.cnames), fnames = fn,
+         facettags = [facetverts(m, f) => (m.ftag[f] > 0 ? m.ftag[f] : b > 0 && q(a) != q(b) ? t : 0) for (f, (a, b)) in pairs(m.fcell) if q(a) | q(b)])
+end
+
+"""
+    boundarymesh(mesh, sel = nothing)
+
+Mesh of the boundary facets of `mesh` selected by `sel` (as for [`Boundary`](@ref): a facet tag number or name, a
+predicate on facet midpoints, or a vector of these; `nothing` for the whole boundary): a mesh of topological dimension
+`d - 1` in the same space `ℝ^D`. The facet tags become its cell tags, and the facet tag names its cell tag names. It has
+no facet tags. It is a new mesh for refinement purposes (initialised by the [`Mesh`](@ref) constructor), not a piece of
+a refinement of `mesh`.
+
+The vertex coordinates `x` of a mesh may be changed in place, e.g. `s = boundarymesh(cubemesh(…)); s.x .= normalize.(s.x)`
+projects the boundary of a cube centred at the origin onto the unit sphere.
+"""
+function boundarymesh(m::Mesh, s = nothing)
+    f = selectfacets(m, s; boundary = true)
+    Mesh(m.x, facetverts.((m,), f); ctag = m.ftag[f], cnames = copy(m.fnames))
 end

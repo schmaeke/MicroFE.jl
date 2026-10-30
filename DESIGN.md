@@ -95,7 +95,8 @@ struct Boundary{S} sel::S end
   in that cell's order.
 - `selectcells(m, sel)` returns the selected cell ids (`Vector{Int32}`).
 - `selectfacets(m, sel; boundary::Bool)` returns the selected boundary or interior facet ids.
-- `sel` is `nothing` (all), a tag number, a tag name, or a predicate on centroids or midpoints.
+- `sel` is `nothing` (all), a tag number, a tag name, a predicate on centroids or midpoints, or a vector of these
+  (their union). Other selector types are an error.
 
 **Global dof numbering.** Fields in a tuple are numbered one after another in tuple order, so the global dof is
 `offset[f] + local`. CG `P1` has one dof block per vertex. DG has one block per cell and basis function. Components are
@@ -106,13 +107,19 @@ expose the partition and the field blocks for block solvers.
 
 ```julia
 mesh = cubemesh(0:0.1:1, 0:0.1:1, 0:0.1:1)   # Kuhn triangulation, any number of ranges; boundary tags "x1-", "x1+", "x2-", …
+mesh = cubemesh(8, 8)                        # unit box, 8 intervals per direction
+L = submesh(mesh, x -> x[1] < 0.5 || x[2] < 0.5; newboundary = "cut")   # cells (indices, Bool, selector); tags and refinement state kept
+S = boundarymesh(mesh[, sel])                # (d-1)-mesh of the (selected) boundary facets in ℝ^D, facet tags → cell tags; fresh refinement state
 mesh = readmesh("file.msh"; D = 2)           # msh 4.1 ASCII; physical groups of dim d → cell tags, dim d-1 → facet tags
 mesh, map = refine(mesh, marked)             # marked: cell indices, Bool vector, or predicate on centroids; conforming
 vh = transfer(uh, map)                       # P1: midpoint averaging; P0: copy to children
 u = Field(mesh, P1, 3; dirichlet = ["wall", "sym" => 2, x -> x[1] ≈ 0])  # selector or selector => component(s)
+u = Field(mesh, P1, 3; dirichlet = Boundary())                          # whole boundary; Boundary(sel): facets selected by sel
 p = Field(mesh, P0)                          # P0 is DG; Field(mesh, P1; dg = true) for DG-P1
 X = (u, p); uh = FEFunction(X)               # zero coefficients; FEFunction(X, vec) wraps an existing vector
 interpolate!(uh, x -> (SA[0, 0, 1], 0.0))    # nodal interpolation (P0: centroid); one function per field via tuple
+interpolate!(uh, g; dofs = fixeddofs(X))     # only these dofs (indices into uh.u), e.g. the Dirichlet values
+interpolate!(uh[1], x -> SA[0, 0, 1])        # uh[i]: field i of a multi-field function, coefficients a view into uh.u
 A = assemble(X, X) do (u, p), (v, q), (; x)  # arity 2: trial first, test second; rows = test dofs
     2μ * ε(u) ⋅ ε(v) - p * div(v) - q * div(u)
 end
@@ -125,6 +132,7 @@ assemble!(S, f, X, X; on = Interior())                # accumulate into an exist
 linearize!(J, r, f, uh, X)
 solve!(uh, A, b; solver = \)                 # u_free = solver(A_ff, b_f - A_fc u_fixed), fixed values taken from uh
 writevtk("out", mesh; u = uh, T = Th)        # WriteVTK extension; CG P1 → point data, P0 → cell data, DG P1 → per-cell points; multi-field uh → u1, u2, …
+writevtk("out", mesh; u = uh[1], p = uh[2])  # named fields of a multi-field function
 ```
 
 **Integrand rules.**
@@ -138,6 +146,12 @@ writevtk("out", mesh; u = uh, T = Th)        # WriteVTK extension; CG P1 → poi
   `exp(T)` or `norm(ε(u))`.
 - On interior facets an argument is two-sided. Plain arithmetic on it is an error; use `inside(u)`, `outside(u)`,
   `jump(u) = inside(u) - outside(u)` and `avg(u)`. On boundary facets arguments are one-sided.
+- `upwind(u, βn)` is the upwind trace (`inside(u)` for `βn > 0`, `outside(u)` for `βn < 0`; on boundary facets `u` or 0),
+  type-stable when one side is `Zero()`. A ternary over the sides (`βn > 0 ? inside(u) : outside(u)`) is type-unstable
+  for basis arguments and makes assembly allocate and run about 20× slower.
+- Selectors in `Cells(sel)`, `Boundary(sel)`, `Interior(sel)`: predicates act on cell centroids or facet midpoints. In
+  `dirichlet`, a bare predicate acts on dof points, while `Boundary(pred)` fixes the dofs of the boundary facets whose
+  midpoint satisfies it.
 - `degree` defaults to the sum of the polynomial degrees of all arguments. Raise it for non-polynomial coefficients.
 - In multi-field forms, inactive fields are passed as the singleton `Zero()`. The compiler removes those terms, so one
   kernel serves any combination of fields.

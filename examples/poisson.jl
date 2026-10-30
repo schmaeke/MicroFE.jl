@@ -12,10 +12,11 @@ f(x) = d * π^2 * u(x)                                           # f = -Δu
 ∇u(x) = SVector(ntuple(i -> π * cos(π * x[i]) * prod(sin(π * x[j]) for j in 1:d if j != i), d))
 
 function solve_poisson(n)
-    # Kuhn triangulation of [0, 1]^d; its boundary facets are tagged "x1-", "x1+", "x2-", … (numbers 1, 2, 3, …)
-    mesh = cubemesh(ntuple(_ -> range(0, 1, length = n + 1), d)...)
-    # continuous P1 field, all boundary dofs fixed (here by tag number; names work too: ["x1-", "x1+", …])
-    X = Field(mesh, P1; dirichlet = 1:2d)
+    # Kuhn triangulation of [0, 1]^d with n intervals per direction; its boundary facets are tagged "x1-", "x1+",
+    # "x2-", … (numbers 1, 2, 3, …). Ranges work too: cubemesh(0:0.1:1, 0:0.1:1).
+    mesh = cubemesh(ntuple(_ -> n, d)...)
+    # continuous P1 field, all boundary dofs fixed (Boundary("x1-"), tag names or numbers select parts of it)
+    X = Field(mesh, P1; dirichlet = Boundary())
 
     # bilinear form: the integrand gets trial u, test v and the point record (x, h, cell, tag)
     A = assemble((u, v, _) -> ∇(u) ⋅ ∇(v), X, X)
@@ -23,7 +24,7 @@ function solve_poisson(n)
     b = assemble((v, (; x)) -> f(x) * v, X; degree = 3)
 
     # Dirichlet values are taken from uh; here they are zero, so a fresh FEFunction will do. For inhomogeneous data,
-    # interpolate!(uh, g) first.
+    # set them first with interpolate!(uh, g; dofs = fixeddofs(X)).
     uh = FEFunction(X)
     solve!(uh, A, b)
 

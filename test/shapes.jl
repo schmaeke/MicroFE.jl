@@ -95,6 +95,17 @@ end
     β, n = SA[1.0, 0.0], SA[-1.0, 0.0]
     @test (β ⋅ n > 0 ? inside(s) : outside(s)) === w
     @test value(jump(sides(shape(2.0, SA[1.0, 0.0]), shape(1.0, SA[0.0, 1.0])))) == 1
+    # upwind: exactly the upwind side, type-stable with Zero() sides, allocation-free
+    p, q = shape(0.1, SA[0.3, 0.7]), shape(0.7, SA[-0.2, 0.9])
+    @test upwind(sides(p, q), 0.3) === p && upwind(sides(p, q), -2.0) === q && upwind(sides(p, q), 0.0) == avg(sides(p, q))
+    @test upwind(sides(0.1, 0.7), 1.0) === 0.1 && upwind(sides(0.1, 0.7), -1.0) === 0.7
+    @test upwind(s, 1.0) == u && upwind(s, -1.0) == w && ∇(upwind(s, -1.0)) == ∇(w) && upwind(∇(s), 1.0) == ∇(u)
+    @test upwind(sides(p, Zero()), 0.5) === p && value(upwind(sides(p, Zero()), -0.5)) == 0 && upwind(sides(Zero(), q), -0.5) === q
+    @test upwind(sides(Zero(), Zero()), 1.0) === Zero()
+    @test (@inferred upwind(sides(p, Zero()), 0.5)) === p && (@inferred upwind(sides(Zero(), q), 0.5)) isa typeof(q)
+    @test allocs(upwind, sides(p, Zero()), -0.5) == 0 && allocs(upwind, a, 0.5) == 0
+    # boundary facets: the exterior trace is zero
+    @test upwind(p, 0.5) === p && value(upwind(p, -0.5)) == 0 && upwind(Zero(), 1.0) === Zero()
 end
 
 @testset "dual-valued coefficients (Jacobians)" begin

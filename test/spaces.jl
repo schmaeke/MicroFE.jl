@@ -65,6 +65,16 @@ end
     @test sort(vs(X)) == sort(unique([left; findall(x -> x[2] == 0, m.x); findall(==(SA[1.0, 1.0]), m.x)]))
     @test isempty(Field(m, P1; dirichlet = Int[]).fixed)
     @test_throws ErrorException Field(m, P1; dirichlet = "nowhere")
+    @test_throws "unknown selector" Field(m, P1; dirichlet = :wall)
+    # Boundary(): all boundary dofs; Boundary(sel) with any facet selector
+    bnd = findall(x -> x[1] in (0, 1) || x[2] in (0, 1), m.x)
+    @test Field(m, P1, 2; dirichlet = Boundary()).fixed == sort([2 * (v - 1) + c for v in bnd for c in 1:2])
+    @test Field(m, P1; dirichlet = Boundary()).fixed == Field(m, P1; dirichlet = 1:4).fixed == sort(bnd)
+    @test Field(m, P1, 2; dirichlet = Boundary("x1-")).fixed == Field(m, P1, 2; dirichlet = "x1-").fixed
+    @test Field(m, P1, 2; dirichlet = Boundary(["x1-", 3]) => 2).fixed == sort(unique(2 .* [left; findall(x -> x[2] == 0, m.x)]))
+    # a predicate in Boundary tests facet midpoints and fixes boundary dofs only; a bare predicate tests dof points
+    @test Field(m, P1; dirichlet = Boundary(x -> x[1] < 0.3)).fixed == sort([left; findall(x -> x[1] == 0.5 && x[2] in (0, 1), m.x)])
+    @test Field(m, P1; dirichlet = x -> x[1] < 0.3).fixed == left
 end
 
 @testset "interpolate!" begin
@@ -83,4 +93,32 @@ end
     @test uh.u[dofrange(X, 1)] == interpolate!(FEFunction(u), g).u
     @test uh.u[dofrange(X, 2)] == ph.u
     @test uh.u[dofrange(X, 3)] ≈ 2interpolate!(FEFunction(d), g).u
+end
+
+@testset "restricted interpolate!, uh[i], errors" begin
+    m = cubemesh(0:0.5:1, 0:0.5:1)
+    g(x) = SA[1 + x[1], x[2]]
+    u, p = Field(m, P1, 2; dirichlet = "x1-"), Field(m, P0)
+    X = (u, p)
+    # only the given dofs; f is not evaluated elsewhere
+    uh = interpolate!(FEFunction(u, fill(7.0, ndofs(u))), x -> (@test x[1] == 0; g(x)); dofs = fixeddofs(u))
+    full = interpolate!(FEFunction(u), g).u
+    @test uh.u[fixeddofs(u)] == full[fixeddofs(u)] && all(==(7.0), uh.u[freedofs(u)])
+    wh = @inferred interpolate!(FEFunction(X), x -> (g(x), 2.0); dofs = dofrange(X, 2))
+    @test all(iszero, wh.u[dofrange(X, 1)]) && all(==(2.0), wh.u[dofrange(X, 2)])
+    # field functions of a multi-field function are views
+    uh = FEFunction(X)
+    u1, p1 = uh[1], uh[2]
+    @test u1.fields === u && p1.fields === p && u1.u == zeros(ndofs(u)) && length(p1.u) == ndofs(p)
+    interpolate!(u1, g)
+    interpolate!(uh[2], x -> 3.0)
+    @test uh.u[dofrange(X, 1)] == full && all(==(3.0), uh.u[dofrange(X, 2)])
+    @test uh[1].u == full && interpolate!(uh[1], g; dofs = 1:2).u == full
+    # clear errors
+    @test_throws "tuple of 2 values" interpolate!(FEFunction(X), g)
+    @test_throws "tuple of 2 values" interpolate!(FEFunction(X), x -> (g(x),))
+    @test_throws "field 1 must have 2 component" interpolate!(FEFunction(X), x -> (1.0, 2.0))
+    @test_throws "field 1 must have 2 component" interpolate!(FEFunction(u), x -> 1.0)
+    @test_throws "field 2 must have 1 component" interpolate!(FEFunction(X), x -> (g(x), g(x)))
+    @test_throws "same mesh" FEFunction((u, Field(cubemesh(0:1, 0:1), P0)))
 end

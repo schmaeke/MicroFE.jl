@@ -1,7 +1,10 @@
 using MicroFE, Test, StaticArrays, LinearAlgebra
 using MicroFE: geometry, facetgeometry
 
-randsimplex(N, D) = SVector{N}(ntuple(_ -> rand(SVector{D}) .- 0.5, N))
+# deterministic, well-conditioned simplices: the reference simplex in the first N-1 axes of ℝ^D, perturbed and shifted
+# by hash-based pseudo-random numbers in [-0.5, 0.5] (Random is not a test dependency)
+prand(s...) = hash(s) / typemax(UInt) - 0.5
+randsimplex(N, D) = SVector{N}(ntuple(k -> SVector{D}(ntuple(j -> (j == k - 1) + 0.3prand(N, D, k, j) + prand(N, D, j), D)), N))
 
 # barycentric coordinates of x (d = D), by a plain dense solve
 function barycentric(xs, x)
