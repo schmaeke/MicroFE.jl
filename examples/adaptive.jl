@@ -1,11 +1,15 @@
 # Adaptive refinement for the Laplace equation on an L-shaped domain, compared with uniform refinement.
 #
-#     julia --project examples/adaptive.jl
+#     julia --project=examples examples/adaptive.jl
+#
+# VTK output (open in ParaView) goes to examples/output/.
 #
 # The exact solution u = r^{2/3} sin(2θ/3) has a gradient singularity at the re-entrant corner, so uniform refinement
 # converges in the energy norm like N^{-1/3} only (N dofs). A residual error estimator with Dörfler marking restores
 # the optimal rate N^{-1/2} of P1 elements.
-using MicroFE, StaticArrays, LinearAlgebra
+using MicroFE, StaticArrays, LinearAlgebra, WriteVTK
+
+const out = mkpath(joinpath(@__DIR__, "output"))
 
 const α = 2 / 3
 θ(x) = mod(atan(x[2], x[1]), 2π)
@@ -44,6 +48,9 @@ function run(adaptive; maxdofs = 20_000)
     while true
         uh, e = laplace(mesh)
         η² = estimate(uh)
+        # every adaptive step: solution, the error indicator η_K² and the refinement level (bisections) per cell
+        adaptive && writevtk(joinpath(out, "adaptive_" * lpad(length(history), 2, '0')), mesh; u = uh,
+                             indicator = FEFunction(Field(mesh, P0), η²), level = FEFunction(Field(mesh, P0), Float64.(mesh.gen)))
         push!(history, (dofs = length(mesh.x), error = e, estimate = sqrt(sum(η²))))
         length(mesh.x) > maxdofs && return history
         # bisect the marked cells (and as many neighbours as conformity needs); marking all cells twice halves h
@@ -60,3 +67,4 @@ for (name, adaptive) in (("uniform", false), ("adaptive", true))
     a, b = log.(getfield.(t, :dofs)), log.(getfield.(t, :error))
     println("error ∼ N^", round((a .- sum(a) / 6) ⋅ (b .- sum(b) / 6) / sum(abs2, a .- sum(a) / 6); digits = 2), "\n")
 end
+println("wrote ", joinpath(out, "adaptive_*.vtu"), " (one file per adaptive step)")

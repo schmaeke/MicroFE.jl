@@ -1,11 +1,15 @@
 # A Gmsh geometry with named boundaries: a channel with a circular obstacle. Potential flow -Δu = 0 with u = 0 on the
 # "wall" (top, bottom and the obstacle), an inflow flux ∂u/∂n = g on the "inlet" and a free "outlet" (∂u/∂n = 0).
 #
-#     julia --project examples/gmsh.jl
+#     julia --project=examples examples/gmsh.jl
+#
+# VTK output (open in ParaView) goes to examples/output/.
 #
 # Needs the `gmsh` executable on the PATH (the mesh is generated from the .geo below); skips otherwise. Physical
 # names become tag names: `dirichlet = "wall"` and `Boundary("inlet")` select by them.
-using MicroFE, StaticArrays, LinearAlgebra
+using MicroFE, StaticArrays, LinearAlgebra, WriteVTK
+
+const out = mkpath(joinpath(@__DIR__, "output"))
 
 const geo = """
 h = 0.04;
@@ -49,8 +53,10 @@ else
     # the flux through the walls, from the (cellwise constant) gradient: -2/3 up to the discretisation error
     println("wall flux ∫ ∂u/∂n = ", assemble((u, (; n)) -> ∇(u) ⋅ n, uh; on = Boundary("wall")))
 
-    if Base.find_package("WriteVTK") !== nothing                  # optional output, if WriteVTK is on the load path
-        @eval using WriteVTK
-        println("wrote ", Base.invokelatest(writevtk, "channel", mesh; u = uh))
-    end
+    # the potential u and the flow velocity ∇u, cellwise constant: P0 projection = cell integral / cell volume (each
+    # component of a P0 test function v has one dof per cell, so ∫ sum(v) is the cell volume for every component)
+    V = Field(mesh, P0, 2)
+    velocity = FEFunction(V, assemble((w, v, _) -> ∇(w) ⋅ v, uh, V) ./ assemble((v, _) -> sum(v), V))
+    writevtk(joinpath(out, "channel"), mesh; u = uh, velocity)
+    println("wrote ", joinpath(out, "channel.vtu"), " (cell tags included: ctag)")
 end

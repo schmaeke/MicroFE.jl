@@ -1,14 +1,15 @@
 # Steady incompressible Navier–Stokes: the lid-driven cavity at Re = 100, equal-order P1–P1 elements with
 # SUPG/PSPG stabilisation, solved by Newton's method with exact Jacobians from `linearize`.
 #
-#     julia --project examples/navier_stokes.jl
+#     julia --project=examples examples/navier_stokes.jl
+#
+# VTK output (open in ParaView) goes to examples/output/.
 #
 # The velocity on the vertical centre line is compared with the reference values of Ghia, Ghia & Shin (1982).
-# If WriteVTK is on the load path (e.g. in your default environment), the solution is written to cavity.vtu.
-using MicroFE, StaticArrays, LinearAlgebra, SparseArrays
+# The velocity and pressure are written to cavity.vtu (in ParaView: "Glyph" or "Stream Tracer" with u).
+using MicroFE, StaticArrays, LinearAlgebra, SparseArrays, WriteVTK
 
-const vtk = Base.find_package("WriteVTK") !== nothing
-vtk && @eval using WriteVTK
+const out = mkpath(joinpath(@__DIR__, "output"))
 
 const Re = 100
 const ν = 1 / Re
@@ -63,4 +64,5 @@ for (y, ref) in ghia
     println(rpad(y, 8), lpad(round(u0 + (y - y0) / (y1 - y0) * (u1 - u0); digits = 4), 14), lpad(ref, 24))
 end
 
-vtk && println("\nwrote ", writevtk("cavity", mesh; u = uh[1], p = uh[2]))
+writevtk(joinpath(out, "cavity"), mesh; u = uh[1], p = uh[2])
+println("\nwrote ", joinpath(out, "cavity.vtu"))
