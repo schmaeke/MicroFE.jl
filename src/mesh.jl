@@ -1,7 +1,7 @@
 # T1 — mesh data, topology, colouring, ordering, Kuhn triangulation. Contract: DESIGN.md.
 
 """
-    Mesh(x, cells; ctag = zeros, facettags = [], names = Dict(), colors = greedy)
+    Mesh(x, cells; ctag = zeros, facettags = [], cnames = Dict(), fnames = Dict(), colors = greedy)
 
 Conforming mesh of `N`-vertex simplices (topological dimension `N-1`) embedded in `ℝ^D`. All data lives in flat
 arrays (see `DESIGN.md`); construction computes facets, boundary tags and colourings, and renumbers vertices and
@@ -11,7 +11,8 @@ cells for locality.
 - `cells`: cell vertices, a vector of `SVector{N}` or an `N × nc` matrix.
 - `ctag`: one integer tag per cell (0 = untagged).
 - `facettags`: `vertices => tag` pairs tagging boundary or interior facets (vertex order does not matter).
-- `names`: physical group name → tag, for selecting by name.
+- `cnames`, `fnames`: physical group name → cell tag / facet tag, for selecting by name. They are separate because
+  cell and facet tags are numbered independently (as in Gmsh).
 - `colors`: a proper vertex colouring (one integer per vertex, distinct within every cell). The vertices of each cell
   are sorted by ascending colour, which initialises bisection refinement (Diening, Gehring, Storn 2025). Defaults to a
   greedy colouring.
@@ -27,7 +28,8 @@ struct Mesh{D,N,T}
     fcell::Vector{SVector{2,Int32}}
     floc::Vector{SVector{2,Int8}}
     ftag::Vector{Int32}
-    names::Dict{String,Int32}
+    cnames::Dict{String,Int32}
+    fnames::Dict{String,Int32}
     ccolors::Vector{Vector{Int32}}
     fcolors::Vector{Vector{Int32}}
     gen::Vector{UInt8}
@@ -61,14 +63,14 @@ function greedy(c)
 end
 
 """
-    mesh(x, cells; ctag, facettags, names, colors = nothing, gen)
+    mesh(x, cells; ctag, facettags, cnames, fnames, colors = nothing, gen)
 
 Constructor behind [`Mesh`](@ref), which also takes the bisection generation `gen` per cell. With `colors = false`
 the vertex order within each cell is kept (no colour sort); refinement builds its meshes that way. Otherwise the
 cells are sorted by the given colouring (indexed by input vertex) or, for `colors = nothing`, by a greedy colouring
 computed after the renumbering.
 """
-function mesh(x::AbstractVector{SVector{D,T}}, c::AbstractVector{<:SVector{N}}; ctag = zeros(length(c)), facettags = (), names = Dict(),
+function mesh(x::AbstractVector{SVector{D,T}}, c::AbstractVector{<:SVector{N}}; ctag = zeros(length(c)), facettags = (), cnames = Dict(), fnames = Dict(),
               colors = nothing, gen = zeros(length(c))) where {D,T,N}
     # Morton key of a point in the bounding box, 60 bits in total
     lo, hi = (reduce((a, b) -> f.(a, b), x) for f in (min, max))
@@ -90,7 +92,7 @@ function mesh(x::AbstractVector{SVector{D,T}}, c::AbstractVector{<:SVector{N}}; 
     for (v, t) in facettags
         ft[get(() -> error("tagged facet $v is not a facet of the mesh"), F, sort(SVector{N - 1,Int32}(nv[collect(v)])))] = t
     end
-    Mesh{D,N,float(T)}(x[u], cs, ctag[p], fc, fl, ft, names, colour(eachindex(cs), e -> cs[e], length(u)),
+    Mesh{D,N,float(T)}(x[u], cs, ctag[p], fc, fl, ft, cnames, fnames, colour(eachindex(cs), e -> cs[e], length(u)),
                        vcat((colour(findall(f -> (f[2] > 0) == b, fc), f -> [v for e in fc[f] if e > 0 for v in cs[e]], length(u)) for b in 0:1)...), gen[p])
 end
 
@@ -108,7 +110,7 @@ function colour(is, r, n)
     C
 end
 
-Base.show(io::IO, m::Mesh) = print(io, "$(typeof(m)) with $(length(m.cells)) cells and $(length(m.x)) vertices, tags ", m.names)
+Base.show(io::IO, m::Mesh) = print(io, "$(typeof(m)) with $(length(m.cells)) cells and $(length(m.x)) vertices, cell tags ", m.cnames, ", facet tags ", m.fnames)
 
 """
     coords(m, c)
@@ -131,7 +133,7 @@ mid(p) = sum(p) / length(p)
 
 Ids of the cells selected by `sel`: `nothing` (all), a tag number, a tag name, or a predicate on the cell centroid.
 """
-selectcells(m, s) = select(m, s, eachindex(m.cells), m.ctag, c -> mid(coords(m, c)))
+selectcells(m, s) = select(m.cnames, s, eachindex(m.cells), m.ctag, c -> mid(coords(m, c)))
 
 """
     selectfacets(m, sel; boundary::Bool)
@@ -139,11 +141,11 @@ selectcells(m, s) = select(m, s, eachindex(m.cells), m.ctag, c -> mid(coords(m, 
 Ids of the boundary (`boundary = true`) or interior facets selected by `sel`: `nothing` (all), a tag number, a tag
 name, or a predicate on the facet midpoint.
 """
-selectfacets(m, s; boundary::Bool) = select(m, s, findall(f -> (f[2] < 1) == boundary, m.fcell), m.ftag, f -> mid(m.x[facetverts(m, f)]))
+selectfacets(m, s; boundary::Bool) = select(m.fnames, s, findall(f -> (f[2] < 1) == boundary, m.fcell), m.ftag, f -> mid(m.x[facetverts(m, f)]))
 
-function select(m, s, is, tags, p)
-    t = get(m.names, s, s)
-    t isa AbstractString && error("unknown tag name \"$s\"; known names: $(join(keys(m.names), ", "))")
+function select(n, s, is, tags, p)
+    t = get(n, s, s)
+    t isa AbstractString && error("unknown tag name \"$s\"; known names: $(join(keys(n), ", "))")
     Int32[i for i in is if t === nothing || (t isa Integer ? tags[i] == t : t(p(i)))]
 end
 
@@ -162,7 +164,7 @@ function cubemesh(r::Vararg{AbstractVector,d}) where {d}
          for i in CartesianIndices(n .- 1) for q in Iterators.product(ntuple(_ -> 1:d, Val(d))...) if allunique(q)]
     m = Mesh(vec([SVector(getindex.(r, Tuple(i))) for i in I]), c; colors = vec(sum.(Tuple.(I)) .% (d + 1)))
     for k in 1:d, s in 1:2
-        m.ftag[selectfacets(m, x -> x[k] ≈ extrema(r[k])[s]; boundary = true)] .= m.names["x$k$("-+"[s])"] = 2k - 2 + s
+        m.ftag[selectfacets(m, x -> x[k] ≈ extrema(r[k])[s]; boundary = true)] .= m.fnames["x$k$("-+"[s])"] = 2k - 2 + s
     end
     m
 end

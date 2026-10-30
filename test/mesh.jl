@@ -40,7 +40,7 @@ end
     @test all(iszero, m.ftag[setdiff(eachindex(m.fcell), bnd)])
     for k in 1:d, (s, x) in zip("-+", extrema(r[k]))
         fs = selectfacets(m, "x$k$s"; boundary = true)
-        @test fs == selectfacets(m, m.names["x$k$s"]; boundary = true)
+        @test fs == selectfacets(m, m.fnames["x$k$s"]; boundary = true)
         @test length(fs) == factorial(d - 1) * prod(n) ÷ n[k]
         @test all(f -> all(v -> m.x[v][k] == x, facetverts(m, f)), fs)
     end
@@ -53,7 +53,7 @@ end
     # unit square from 4 triangles around the centre, given in scrambled order with an unused vertex
     x = [SA[1.0, 0], SA[7.0, 7], SA[0.0, 0], SA[0.5, 0.5], SA[1.0, 1], SA[0.0, 1]]
     cells = [SA[3, 1, 4], SA[1, 5, 4], SA[5, 6, 4], SA[6, 3, 4]]
-    m = @inferred Mesh(x, cells; ctag = [1, 2, 3, 4], facettags = [(3, 1) => 7, SA[4, 6] => 8], names = Dict("bottom" => 7))
+    m = @inferred Mesh(x, cells; ctag = [1, 2, 3, 4], facettags = [(3, 1) => 7, SA[4, 6] => 8], fnames = Dict("bottom" => 7))
     @test m isa Mesh{2,3,Float64}
     @test length(m.x) == 5 && length(m.fcell) == 8
     # renumbering keeps the geometry and the cell tags

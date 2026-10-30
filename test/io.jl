@@ -76,22 +76,23 @@ $EndElements
     @test length(m.cells) == 2 && length(m.x) == 4
     @test cellvol(m, eachindex(m.cells)) ≈ 1
     @test all(==(5), m.ctag)
-    @test m.names == Dict("plate" => 5, "bottom edge" => 7, "top" => 8)
+    @test m.cnames == Dict("plate" => 5) && m.fnames == Dict("bottom edge" => 7, "top" => 8)
     @test bvol(m, "bottom edge") ≈ 1 && bvol(m, "top") ≈ 1 && bvol(m, 0) ≈ 2
     @test all(x -> x[2] == 1, m.x[facetverts(m, only(selectfacets(m, "top"; boundary = true)))])
     @test sort(Field(m, P1; dirichlet = "bottom edge").fixed) == sort(findall(x -> x[2] == 0, m.x))
     @test readmesh(msh(square); D = 3) isa Mesh{3,3,Float64}
     @test length(readmesh(msh(replace(square, "\n" => "\r\n"))).cells) == 2   # Windows line endings
-    # errors: other versions, binary files, non-simplex or curved elements, ambiguous names
+    # errors: other versions, binary files, non-simplex or curved elements
     @test_throws "msh 4.1 ASCII" readmesh(msh(replace(square, "4.1 0 8" => "2.2 0 8")))
     @test_throws "msh 4.1 ASCII" readmesh(msh(replace(square, "4.1 0 8" => "4.1 1 8\n\x01\0\0\0")))
     @test_throws "msh 4.1 ASCII" readmesh(msh("hello"))
     @test_throws "linear simplices" readmesh(msh(replace(square, "2 1 2 2\n3 10 20 30\n4 10 30 40" => "2 1 3 1\n3 10 20 30 40")))
     @test_throws "linear simplices" readmesh(msh(replace(square, "2 1 2 2\n3 10 20 30" => "2 1 9 2\n3 10 20 30 20 30 40")))
-    @test_throws "ambiguous" readmesh(msh(replace(square, "\"top\"" => "\"plate\"")))
-    @test_throws "ambiguous" readmesh(msh(replace(square, "1 8 \"top\"" => "1 7 \"top\"")))
-    # equal numbers and equal names across cell and facet dimensions are fine if consistent
-    @test readmesh(msh(replace(square, "1 8 \"top\"" => "1 5 \"plate\"", "1 7 2 1" => "1 5 2 1", "1 8 2 3" => "1 5 2 3"))).names == Dict("plate" => 5, "bottom edge" => 7)
+    # equal numbers across cell and facet dimensions (the Gmsh default) select by kind
+    q = readmesh(msh(replace(square, "1 8 \"top\"" => "1 5 \"top\"", "1 8 2 3" => "1 5 2 3")))
+    @test q.cnames == Dict("plate" => 5) && q.fnames == Dict("bottom edge" => 7, "top" => 5)
+    @test bvol(q, "top") ≈ 1 && length(selectcells(q, "plate")) == 2
+    @test_throws "unknown tag name" selectcells(q, "top")
 end
 
 gmsh = Sys.which("gmsh")
@@ -115,7 +116,7 @@ else
             """, 1; name = "line")
         @test m isa Mesh{1,2}
         @test length(m.cells) == 8 && cellvol(m, eachindex(m.cells)) ≈ 2
-        @test all(==(3), m.ctag) && m.names == Dict("left" => 1, "right" => 2, "bar" => 3)
+        @test all(==(3), m.ctag) && m.cnames == Dict("bar" => 3) && m.fnames == Dict("left" => 1, "right" => 2)
         @test only(m.x[facetverts(m, only(selectfacets(m, "right"; boundary = true)))]) == [2]
         @test m.x[Field(m, P1; dirichlet = "left").fixed] == [[0]]
     end
@@ -136,7 +137,7 @@ else
         m = gmshmesh(square2, 2; name = "square")
         @test m isa Mesh{2,3}
         @test length(m.cells) == 64 && cellvol(m, eachindex(m.cells)) ≈ 2
-        @test m.names == Dict("inlet" => 1, "outlet" => 2, "wall" => 3, "interface" => 4, "left" => 1, "right" => 2)
+        @test m.fnames == Dict("inlet" => 1, "outlet" => 2, "wall" => 3, "interface" => 4) && m.cnames == Dict("left" => 1, "right" => 2)
         @test cellvol(m, selectcells(m, "left")) ≈ 1 && cellvol(m, selectcells(m, "right")) ≈ 1
         @test all(c -> MicroFE.mid(coords(m, c))[1] < 1, selectcells(m, "left"))
         @test bvol(m, "inlet") ≈ 1 && bvol(m, "outlet") ≈ 1 && bvol(m, "wall") ≈ 4
@@ -189,7 +190,7 @@ else
         s = gmshmesh("""SetFactory("OpenCASCADE"); Sphere(1) = {0, 0, 0, 1}; Mesh.MeshSizeMax = 0.3;""", 2; name = "sphere")
         @test s isa Mesh{3,3}
         @test isapprox(cellvol(s, eachindex(s.cells)), 4π; rtol = 0.05)
-        @test all(iszero, s.ctag) && all(iszero, s.ftag) && isempty(s.names)
+        @test all(iszero, s.ctag) && all(iszero, s.ftag) && isempty(s.cnames) && isempty(s.fnames)
         @test all(f -> f[2] > 0, s.fcell)     # closed surface
     end
 end

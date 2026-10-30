@@ -55,7 +55,8 @@ struct Mesh{D,N,T}                      # src/mesh.jl
     fcell::Vector{SVector{2,Int32}}     # facet → adjacent cells; second entry 0 on the boundary
     floc::Vector{SVector{2,Int8}}       # facet → local index in each adjacent cell (local vertex opposite the facet)
     ftag::Vector{Int32}                 # facet tag, 0 = untagged / interior
-    names::Dict{String,Int32}           # physical group name → tag
+    cnames::Dict{String,Int32}          # physical group name → cell tag
+    fnames::Dict{String,Int32}          # physical group name → facet tag (numbered independently of cell tags, as in Gmsh)
     ccolors::Vector{Vector{Int32}}      # cell colouring: cells of one colour share no vertex
     fcolors::Vector{Vector{Int32}}      # facet colouring: facets of one colour share no vertex of their adjacent cells
     gen::Vector{UInt8}                  # bisections per cell (refinement state; 0 for constructed meshes)
@@ -77,7 +78,7 @@ struct Interior{S} sel::S end
 struct Boundary{S} sel::S end
 ```
 
-**Mesh constructor:** `Mesh(x, cells; ctag = zeros, facettags = [], names = Dict())`.
+**Mesh constructor:** `Mesh(x, cells; ctag = zeros, facettags = [], cnames = Dict(), fnames = Dict())`.
 - `x` is a vector of `SVector{D}` (or a `D × nv` matrix) and `cells` a vector of `SVector{N}` (or an `N × nc` matrix).
 - `facettags` is a collection of `vertices => tag` pairs that tag boundary or interior facets; vertex order doesn't
   matter.
@@ -159,7 +160,7 @@ writevtk("out", mesh; u = uh, T = Th)        # WriteVTK extension; CG P1 → poi
 Read the docstrings in the source files for details.
 
 - **mesh.jl**
-  - `mesh(x, cells; colors, gen, ctag, facettags, names)` is the typed core of `Mesh`. Passing `colors = false` keeps
+  - `mesh(x, cells; colors, gen, ctag, facettags, cnames, fnames)` is the typed core of `Mesh`. Passing `colors = false` keeps
     each cell's vertex order as given (`refine` uses this).
   - Vertices not used by any cell are dropped. In `fcolors`, boundary-facet colours come first, then interior ones.
   - Helpers: `coords`, `facetverts`, `selectcells`, `selectfacets(m, sel; boundary)`, `mid(points)`.

@@ -49,12 +49,12 @@ function readmesh(file; D = nothing)
     C = filter(b -> b[1] == d, e)
     all(b -> length(b[3]) == d + 1, C) ||
         error("$file contains elements of dimension $d that are not linear simplices; only lines, triangles and tetrahedra are supported (don't recombine, and use `Mesh.ElementOrder = 1`)")
-    # physical names of dimensions d and d-1: one number per name, one name per number and dimension
-    P = [(a, b, strip(n, '"')) for (a, b, n) in split.(S("PhysicalNames")[2:end]; limit = 3) if parse(Int, a) in (d, d - 1)]
-    allunique(p[1:2] for p in P) && allunique(last.(unique(p[2:3] for p in P))) || error("ambiguous physical names in $file: every name needs one tag, and every tag (per dimension) one name")
+    # physical names `dim tag "name"`: dimension d names cell tags, d-1 facet tags (numbered independently, as in Gmsh)
+    P = [(parse(Int, a), parse(Int, b), strip(n, '"')) for (a, b, n) in split.(S("PhysicalNames")[2:end]; limit = 3)]
+    names(k) = Dict(n => b for (a, b, n) in P if a == k)
     # D: highest coordinate axis with a nonzero entry
     Mesh(x[1:something(D, max(d, findlast(!iszero, x')[2])), :], reduce(hcat, last.(C)); ctag = getindex.(C, 2),
-         facettags = [b[3] => b[2] for b in e if b[1] == d - 1 && b[2] > 0], names = Dict(n => parse(Int, b) for (_, b, n) in P))
+         facettags = [b[3] => b[2] for b in e if b[1] == d - 1 && b[2] > 0], cnames = names(d), fnames = names(d - 1))
 end
 
 """

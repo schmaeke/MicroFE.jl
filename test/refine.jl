@@ -24,7 +24,7 @@ end
 function rstar(m)
     nv = length(m.x)
     Mesh([m.x; [rmid(coords(m, c)) for c in eachindex(m.cells)]], [setindex(c, nv + e, i) for (e, c) in enumerate(m.cells) for i in eachindex(c)];
-         facettags = [facetverts(m, f) => m.ftag[f] for f in eachindex(m.fcell) if m.ftag[f] > 0], names = m.names)
+         facettags = [facetverts(m, f) => m.ftag[f] for f in eachindex(m.fcell) if m.ftag[f] > 0], cnames = m.cnames, fnames = m.fnames)
 end
 
 # pseudo-random (hash-based; Random is not a test dependency)
@@ -83,7 +83,7 @@ end
     c, _ = refine(m, x -> x[1] < 0.3)
     @test a.cells == b.cells == c.cells && a.x == b.x == c.x
     @test length(a.cells) >= length(m.cells) + length(sel)
-    @test a.names == m.names && a.names !== m.names
+    @test a.cnames == m.cnames && a.fnames == m.fnames && a.fnames !== m.fnames
     @test ma.mesh === a && length(ma.parent) == length(a.cells)
     @test sort(unique(ma.parent[a.gen .> 0])) ⊇ sel
     # children lie inside their parents

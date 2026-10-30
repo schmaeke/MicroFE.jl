@@ -36,7 +36,7 @@ function refine(m::Mesh{D,N}, marked) where {D,N}
     end
     # parents passed as cell tags follow the renumbering
     r = mesh(x, c; colors = false, gen = g, ctag = a, facettags = [deleteat(v, i) => s[i] for (v, s) in zip(c, ft) for i in 1:N if s[i] > 0],
-             names = copy(m.names))
+             cnames = copy(m.cnames), fnames = copy(m.fnames))
     p = copy(r.ctag)
     r.ctag .= m.ctag[p]
     r, (mesh = r, parent = p)
