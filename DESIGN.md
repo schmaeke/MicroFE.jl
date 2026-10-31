@@ -17,7 +17,7 @@ contract that turns out wrong is reported back, decided by the maintainers, and 
 - Coefficients: `FEFunction`s (current or old states, other fields) and plain Julia functions of `x`.
 - Strong Dirichlet conditions (CG only) through fixed dofs. Weak conditions are written by the user as boundary forms.
 - Periodic conditions: CG dof identification (phase 3).
-- Meshes: Kuhn triangulation of boxes (any `d`), and Gmsh import through a thin reader of msh 4.1 ASCII files in
+- Meshes: reflected Kuhn triangulation of boxes (any `d`), and Gmsh import through a thin reader of msh 4.1 ASCII files in
   `src/io.jl` (no Gmsh.jl dependency). Physical groups of dimension `d` become cell tags. Physical groups of dimension
   `d-1` become facet tags, so boundary regions (and internal interfaces) defined in gmsh can carry conditions and
   integrals. Physical names map to tags.
@@ -88,7 +88,12 @@ struct Boundary{S} sel::S end
   facet shared by more than two cells) and for tagged facets that don't exist.
 - The constructor **initialises refinement** (see Refinement). It colours the vertices properly over all cell edges,
   greedily unless a `colors` keyword is passed. It sorts each cell's vertices by ascending colour and sets `gen = 0`.
-  `cubemesh` passes the Kuhn colouring (sum of grid indices mod `d+1`). Vertex and cell numbering may change.
+  `cubemesh` passes the parity colouring (number of odd 0-based grid indices, `d+1` colours). Its boxes are Kuhn
+  triangulations mirrored in every direction of odd box index (Traxler's reflected partition, the "Union Jack" in 2D),
+  so the colours increase along the Kuhn path of every cell: bisection cuts the long diagonal first and uniform
+  refinement stays in one similarity class (DGS Sect. 3.1, p. 6). With the plain Freudenthal triangulation and the
+  colouring "index sum mod `d+1`" only one cell in `d+1` follows its Kuhn path, and the others degrade (max γ 5.2
+  instead of 2.41 in 2D, 11.9 instead of 4.4 in 3D). Vertex and cell numbering may change.
 - An internal path takes cells as given, plus their `gen`, and skips the sort. `refine` uses it.
 
 **Mesh helpers (from `mesh.jl`, used by all later tasks):**
@@ -109,7 +114,7 @@ unchanged). Components are interleaved, component fastest. Fixed dofs are part o
 ## Public API (exports)
 
 ```julia
-mesh = cubemesh(0:0.1:1, 0:0.1:1, 0:0.1:1)   # Kuhn triangulation, any number of ranges; boundary tags "x1-", "x1+", "x2-", …
+mesh = cubemesh(0:0.1:1, 0:0.1:1, 0:0.1:1)   # reflected Kuhn triangulation, any number of ranges; boundary tags "x1-", "x1+", "x2-", …
 mesh = cubemesh(8, 8)                        # unit box, 8 intervals per direction
 L = submesh(mesh, x -> x[1] < 0.5 || x[2] < 0.5; newboundary = "cut")   # cells (indices, Bool, selector); tags and refinement state kept
 S = boundarymesh(mesh[, sel])                # (d-1)-mesh of the (selected) boundary facets in ℝ^D, facet tags → cell tags; fresh refinement state

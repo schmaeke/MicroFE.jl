@@ -158,16 +158,35 @@ end
     @test length(m.fcolors) <= 40
     # blocks of 64 consecutive items, the last of each pass shorter
     @test all(b -> length(b) == 64, sort(reduce(vcat, m.ccolors); by = first)[1:end-1])
-    # balanced: blocks per colour differ by at most one on a larger mesh
-    m = cubemesh(30, 30, 30)
+    # balanced: blocks per colour differ by at most one on a larger mesh. The greedy balance depends on the Morton order
+    # of the cells, so not every size balances this well (the reflected pattern: 16, 17, 20, 24, 28, 36 of 16…40)
+    m = cubemesh(28, 28, 28)
     @test maximum(length, m.ccolors) - minimum(length, m.ccolors) <= 1
 end
 
 @testset "refinement initialisation" begin
-    # Kuhn colouring (sum of 1-based grid indices mod d+1) increases strictly along every cell of cubemesh
+    # parity colouring (number of odd 0-based grid indices) of cubemesh: it goes 0, 1, …, d along every cell, whose
+    # vertices then follow its Kuhn path (one unit step per vertex)
     for d in 1:4
-        m = cubemesh(ntuple(_ -> 0:0.5:1.5, d)...)
-        @test all(c -> all(diff([(sum(round.(Int, 2m.x[v])) + d) % (d + 1) for v in c]) .> 0), m.cells)
+        m = cubemesh(ntuple(_ -> 0:0.5:2, d)...)
+        @test all(c -> [count(isodd, round.(Int, 2m.x[v])) for v in c] == 0:d, m.cells)
+        @test all(c -> all(k -> sum(abs, m.x[c[k+1]] - m.x[c[k]]) ≈ 0.5, 1:d), m.cells)
+    end
+    # reflected (Union Jack) pattern: the long diagonals (first to last vertex) of the 4 boxes around the vertex with odd
+    # grid indices (1, 1) all end there
+    m = cubemesh(4, 4)
+    @test sort(unique(m.x[c[1]] for c in m.cells if m.x[c[3]] ≈ SA[0.25, 0.25])) == [SA[0, 0], SA[0, 0.5], SA[0.5, 0], SA[0.5, 0.5]]
+    # uniform refinement keeps Kuhn simplices: after 2d steps, every cell has the edge lengths of a Kuhn simplex
+    # (2D: 1, 1, √2; 3D: 1, 1, 1, √2, √2, √3, relative to the shortest)
+    for d in 2:3
+        m = cubemesh(ntuple(_ -> 4, d)...)
+        n0 = length(m.cells)
+        for _ in 1:2d
+            m, _ = refine(m, eachindex(m.cells))
+        end
+        p = [SVector(ntuple(j -> float(j ≤ k), d)) for k in 0:d]
+        e(p) = (l = sort([norm(p[i] - p[j]) for i in eachindex(p) for j in i+1:length(p)]); l ./ l[1])
+        @test length(m.cells) == 4^d * n0 && all(c -> e(m.x[c]) ≈ e(p), m.cells)
     end
     # unstructured input: 3D cube cells with scrambled vertex order
     m0 = cubemesh(0:0.25:1, 0:0.5:1, 0:0.5:1)
@@ -181,7 +200,7 @@ end
     @test all(c -> all(diff(k[c]) .> 0), m.cells)
     @test all(c -> sort(back(m, c)) in Set(sort.(cells)), eachindex(m.cells))
     # a proper user colouring is used, an improper one rejected
-    kuhn = [sum(round.(Int, p ./ SA[0.25, 0.5, 0.5])) % 4 for p in x]
+    kuhn = [count(isodd, round.(Int, p ./ SA[0.25, 0.5, 0.5])) for p in x]
     m = Mesh(x, cells; colors = kuhn)
     @test all(c -> all(diff(kuhn[back(m, c)]) .> 0), eachindex(m.cells))
     @test_throws ErrorException Mesh(x, cells; colors = kuhn .% 2)

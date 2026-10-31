@@ -5,8 +5,14 @@
 
 Refine all `marked` cells (indices, `Bool` vector, or predicate on cell centroids) by bisection and close the mesh
 conformingly, without hanging nodes. Works for any conforming simplicial mesh in any dimension, also embedded ones.
-Cell tags, facet tags (boundary and interior) and tag names are inherited. Marking all cells bisects every cell once;
-`d` such steps halve all edges (`2^d` children per cell).
+Cell tags, facet tags (boundary and interior) and tag names are inherited. Marking all cells bisects every cell once
+on meshes initialised with `d+1` vertex colours, such as [`cubemesh`](@ref); there, `d` such steps halve all edges
+(`2^d` children per cell). On other meshes (greedy colouring with more colours, e.g. most Gmsh meshes) the closure
+bisects further cells, and repeated refinement of all cells overshoots (e.g. about 20 instead of 8 children per cell
+after 3 steps on a 3D Gmsh mesh). For uniform refinement of such meshes, mark only the cells with fewer bisections than
+the target `s` (`mesh.gen` counts the bisections of each cell):
+`while any(<(s), mesh.gen); mesh, _ = refine(mesh, findall(<(s), mesh.gen)); end` gives `2^s` children per initial cell
+when `s` is a multiple of `d`.
 
 `map` records the refined mesh and the parent cell of each new cell, for [`transfer`](@ref).
 

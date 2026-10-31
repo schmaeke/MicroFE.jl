@@ -166,18 +166,26 @@ end
     cubemesh(ranges...)
     cubemesh(n...)
 
-Kuhn (Freudenthal) triangulation of the tensor grid `ranges[1] × ranges[2] × …` into `d!` simplices per box, for any
-number of ranges `d`. With integers, the unit box `[0, 1]^d` with `n[k]` intervals in direction `k`, e.g.
-`cubemesh(8, 8)`. Boundary facets are tagged `"x1-"`, `"x1+"`, `"x2-"`, … (tags 1, 2, 3, …), where `-` is the face of
-smallest coordinate. Refinement is initialised with the Kuhn vertex colouring (grid index sum mod `d+1`).
+Reflected Kuhn triangulation of the tensor grid `ranges[1] × ranges[2] × …` into `d!` Kuhn simplices per box, for any
+number of ranges `d`: each box is the Kuhn (Freudenthal) triangulation mirrored in every direction in which its
+(0-based) box index is odd, the "Union Jack" pattern in 2D. With integers, the unit box `[0, 1]^d` with `n[k]`
+intervals in direction `k`, e.g. `cubemesh(8, 8)`. Boundary facets are tagged `"x1-"`, `"x1+"`, `"x2-"`, … (tags 1, 2,
+3, …), where `-` is the face of smallest coordinate.
+
+Refinement is initialised with the parity colouring: the colour of a vertex is the number of its odd (0-based) grid
+indices, `d+1` colours that increase by one along the Kuhn path of every cell. Bisection therefore cuts the longest edge
+first, and uniform refinement reproduces Kuhn simplices only (one similarity class): `d` steps of marking all cells
+halve every edge.
 """
 function cubemesh(r::Vararg{AbstractVector,d}) where {d}
     n = length.(r)
     I = CartesianIndices(n)
-    # simplex of the permutation q in box i: vertex k is i plus the unit vectors e_j with q[j] < k
-    c = [SVector{d + 1,Int32}(ntuple(k -> LinearIndices(n)[i + CartesianIndex(ntuple(j -> q[j] < k, Val(d)))], Val(d + 1)))
+    # simplex of the permutation q in box i, mirrored in direction j when i[j] is even (1-based, i.e. odd 0-based box
+    # index): vertex k is i plus the unit vectors e_j with q[j] < k, flipped in the mirrored directions. The path then
+    # starts at the box corner with all 0-based indices even, and every step makes one index odd.
+    c = [SVector{d + 1,Int32}(ntuple(k -> LinearIndices(n)[i + CartesianIndex((q .< k) .⊻ iseven.(Tuple(i)))], Val(d + 1)))
          for i in CartesianIndices(n .- 1) for q in Iterators.product(ntuple(_ -> 1:d, Val(d))...) if allunique(q)]
-    m = Mesh(vec([SVector(getindex.(r, Tuple(i))) for i in I]), c; colors = vec(sum.(Tuple.(I)) .% (d + 1)))
+    m = Mesh(vec([SVector(getindex.(r, Tuple(i))) for i in I]), c; colors = vec(count.(iseven, Tuple.(I))))   # number of odd 0-based indices
     for k in 1:d, s in 1:2
         m.ftag[selectfacets(m, x -> x[k] ≈ extrema(r[k])[s]; boundary = true)] .= m.fnames["x$k$("-+"[s])"] = 2k - 2 + s
     end
