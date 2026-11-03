@@ -37,7 +37,8 @@ Multi-field forms take tuples of fields, `assemble(X, X) do (u, p), (v, q), _; �
 facets use `jump`, `avg` and `upwind`; `linearize` returns the Jacobian and residual of a nonlinear form. Every export has a docstring (`?assemble`).
 
 The scripts in [`examples/`](examples) cover Poisson, heat, elasticity, J2 plasticity, adaptive refinement, a Gmsh
-geometry, and steady and unsteady Navier–Stokes (DFG cylinder benchmark). Run them with
+geometry, steady and unsteady Navier–Stokes (DFG cylinder benchmark), and compressible Euler flow with moving shocks
+(double Mach reflection). Run them with
 `julia --project=examples examples/poisson.jl`.
 
 ## Contributing
