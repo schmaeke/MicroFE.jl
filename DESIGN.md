@@ -16,7 +16,9 @@ contract that turns out wrong is reported back, decided by the maintainers, and 
 - Nonlinear forms: residuals plus exact Jacobians, computed with ForwardDiff on element dofs.
 - Coefficients: `FEFunction`s (current or old states, other fields) and plain Julia functions of `x`.
 - Strong Dirichlet conditions (CG only) through fixed dofs. Weak conditions are written by the user as boundary forms.
-- Periodic conditions: CG dof identification (phase 3).
+- Periodic meshes as true tori (`periodic`, `cubemesh(…; periodic)`): cells refer to the identified vertex, so all
+  topology (facets, colourings, dofs, refinement, coarsening, DG coupling) is unchanged and periodic facets are ordinary
+  interior facets; the mesh carries the period lattice, and cell coordinates are unwrapped where they are gathered.
 - Meshes: reflected Kuhn triangulation of boxes (any `d`), and Gmsh import through a thin reader of msh 4.1 ASCII files in
   `src/io.jl` (no Gmsh.jl dependency). Physical groups of dimension `d` become cell tags. Physical groups of dimension
   `d-1` become facet tags, so boundary regions (and internal interfaces) defined in gmsh can carry conditions and
@@ -50,7 +52,7 @@ objects, no abstract-typed fields and no dictionaries in hot paths. User-facing 
 ## Types (shared contract, defined in the skeleton)
 
 ```julia
-struct Mesh{D,N,T}                      # src/mesh.jl
+struct Mesh{D,N,T,P}                    # src/mesh.jl
     x::Vector{SVector{D,T}}             # vertex coordinates
     cells::Vector{SVector{N,Int32}}     # cell → vertices; vertex order is significant for refinement
     ctag::Vector{Int32}                 # cell tag, 0 = untagged
@@ -63,6 +65,7 @@ struct Mesh{D,N,T}                      # src/mesh.jl
     fcolors::Vector{Vector{Vector{Int32}}}  # facet colouring: blocks of one colour share no vertex of their adjacent cells
     gen::Vector{UInt8}                  # bisections per cell (refinement state; 0 for constructed meshes)
     path::Vector{UInt64}                # bisection path bits per cell: the child index of each bisection with γ ≤ 2 (for coarsen)
+    period::P                           # nothing, or the period lattice (; A, B, o): period vectors, A⁺, centre of the fundamental domain
 end
 struct P{K} end; const P0 = P{0}(); const P1 = P{1}(); const R = P{-1}()   # R: global constants
 struct Field{K,C,DG,L,M<:Mesh,S}         # src/spaces.jl; L = (K < 1 ? 1 : N) * C local dofs (K = -1, DG = false for R)
@@ -118,6 +121,8 @@ unchanged). Components are interleaved, component fastest. Fixed dofs are part o
 ```julia
 mesh = cubemesh(0:0.1:1, 0:0.1:1, 0:0.1:1)   # reflected Kuhn triangulation, any number of ranges; boundary tags "x1-", "x1+", "x2-", …
 mesh = cubemesh(8, 8)                        # unit box, 8 intervals per direction
+mesh = cubemesh(16, 16; periodic = (1, 2))   # torus; the faces "xk-"/"xk+" become interior facets tagged "xk-"
+mesh = periodic(readmesh("c.msh"), "inlet" => "outlet")   # identify matching boundary parts (translation found automatically)
 L = submesh(mesh, x -> x[1] < 0.5 || x[2] < 0.5; newboundary = "cut")   # cells (indices, Bool, selector); tags and refinement state kept
 S = boundarymesh(mesh[, sel])                # (d-1)-mesh of the (selected) boundary facets in ℝ^D, facet tags → cell tags; fresh refinement state
 mesh = readmesh("file.msh"; D = 2)           # msh 4.1 ASCII; physical groups of dim d → cell tags, dim d-1 → facet tags
@@ -207,7 +212,7 @@ Read the docstrings in the source files for details.
     counting sort and compared within the buckets (threaded); facets are numbered by their first slot. Morton keys, the
     vertices of each colour block and the closure checks of `refine` are threaded; results do not depend on the number
     of threads.
-  - Helpers: `coords`, `facetverts`, `selectcells`, `selectfacets(m, sel; boundary)`, `mid(points)`.
+  - Helpers: `coords`, `facetverts`, `boundaryverts(m, sel)`, `selectcells`, `selectfacets(m, sel; boundary)`, `mid(points)`.
 - **geometry.jl**
   - `geometry(xs) -> (; G, vol, h)`.
   - `facetgeometry(g, xs, k) -> (; n, vol, h)`. Its `vol` is the facet measure; don't shadow the cell volume with it.
@@ -224,6 +229,32 @@ Read the docstrings in the source files for details.
     `bucket << 32 + cell` for every bucket a cell's box touches); a point goes to the candidate cell where its least
     barycentric coordinate is largest. P1 values are the barycentrics times the local coefficients (`at`). Threaded over the
     points, no heap allocation per point.
+
+## Periodic meshes
+
+A periodic mesh is a torus: `periodic(mesh, a => b, …)` identifies the vertices of side `b` with those of side `a`, and
+the cells refer to the identified vertex (that of side `a`) directly. Everything topological is therefore unchanged:
+facets, colourings, CG dof numbering, refinement, coarsening and DG coupling see the torus, and the facets of the two
+sides are ordinary interior facets (tagged with the tag of side `a`). The mesh carries the period lattice
+`period = (; A, B, o)` (period vectors, `B = A⁺`, centre of the fundamental domain), `nothing` for other meshes (the type
+parameter `P`, so other meshes pay nothing).
+
+`periodic` works in five steps per pair, then for the whole lattice: (1) the vertices of both sides, and the translation
+`t` as the difference of their centroids; (2) matching: each vertex `v` of side `b` gets the vertex of side `a` within
+`δ = 1e-6 |t|` of `x[v] - t`, searched in side `a` sorted along a generic direction `w` from the first vertex whose
+coordinate along `w` reaches `w ⋅ (x[v] - t) - δ` (bisection, so `O(n log n)`, robust to coordinate noise well below `δ`),
+and the vertex classes are merged by union-find; (3) the lattice, with `o` midway between the sides of each pair in its
+lattice coordinate; (4) every cell must span less than half a period in each lattice coordinate (at least 3 cells across
+every period); (5) the mesh on the class representatives. `cubemesh(…; periodic)` keeps the parity colouring when every
+periodic direction has an even number of intervals (otherwise greedy).
+
+Geometry needs the cells as they lie in space, which differs only in coordinates: `coords(m, c[, z])`, the single place
+where cell vertex coordinates are gathered, returns the image of each vertex nearest to `z` (default: the cell's first
+vertex), `y = x - A round(B (x - z))` (`image`). Points that leave a cell are wrapped into the fundamental domain with the
+same function relative to `o`: new refinement midpoints (once, when created), and centroids and facet midpoints for
+selectors and `P0` dof points (`centroid`, which takes vertices as stored). The transfer evaluates old cells unwrapped
+near the new one; `evaluate` wraps the query point and also searches the buckets of its images (`images`); `writevtk`
+writes unwrapped per-cell points.
 
 ## Refinement — Maubach bisection with Diening–Gehring–Storn initialisation
 
@@ -294,7 +325,8 @@ refer to DGS. The full spec, with page references, came out of the refinement re
    - **Phase 4:** hp-adaptivity helpers.
 3. **Coarsening** by merging bisection siblings (done on `main`), and `transfer` as a sparse prolongation matrix for user-built
    multigrid.
-4. **Periodic conditions** through vertex identification in the mesh.
+4. **Periodic conditions** through vertex identification in the mesh (done on `main`: periodic meshes are tori, see
+   "Periodic meshes").
 5. **Golf pass.**
 
 Done in the assembly feature pass:

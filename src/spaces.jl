@@ -79,14 +79,17 @@ fix(X, s::AbstractVector) = vcat(Int32[], fix.(Ref(X), s)...)
 fix(X, (s, c)::Pair) = filter(d -> (d - 1) % comps(X) + 1 in c, fix(X, s))
 fix(X, s::Function) = findall(s, dofpoints(X))
 # a facet selector or `Boundary(sel)` (defined in assembly.jl, after this file): dofs at the vertices of the facets
-fix(X, s) = (m = X.mesh; fix(X, in(Set(m.x[v] for f in selectfacets(m, s isa Boundary ? s.sel : s; boundary = true) for v in facetverts(m, f)))))
+fix(X, s) = (m = X.mesh; fix(X, in(Set(m.x[boundaryverts(m, s isa Boundary ? s.sel : s)]))))
 
-# coordinates of each dof: its vertex (P1) or the cell centroid (P0); none for R
+# coordinates of each dof: its vertex (P1) or the cell centroid (P0); none for R. On periodic meshes these are the vertices
+# as stored and the centroids wrapped into the fundamental domain (not the unwrapped `coords`), so that a vertex has one
+# point
 function dofpoints(X::Field{K}) where {K}
-    p = similar(X.mesh.x, X.n)
+    m = X.mesh
+    p = similar(m.x, X.n)
     for (e, ds) in enumerate(X.dofs), (i, d) in pairs(ds)
-        xs = coords(X.mesh, e)
-        p[d] = K < 1 ? mid(xs) : xs[(i - 1) ÷ comps(X) + 1]
+        v = m.cells[e]
+        p[d] = K < 1 ? centroid(m.period, m.x[v]) : m.x[v[(i - 1) ÷ comps(X) + 1]]
     end
     p
 end
@@ -162,7 +165,8 @@ points are processed in parallel, without heap allocations per point; each call 
 about as much as a sweep over the cells, so evaluate many points in one call rather than calling `uh(x)` in a loop. A
 point outside the mesh (beyond a relative tolerance of `1e-10`) is an error, unless `outside` gives the value to return
 for it (any value but a `Symbol`), e.g. `outside = NaN` or `outside = nothing`; the result is then a vector of the union
-of both types. On meshes of dimension `d < D` (surfaces) the points must lie on the mesh.
+of both types. On meshes of dimension `d < D` (surfaces) the points must lie on the mesh. On periodic meshes points are
+wrapped into the fundamental domain first.
 """
 function evaluate(uh::FEFunction, ys; outside = :error)
     m = msh(uh)
@@ -178,13 +182,17 @@ function evaluate(uh::FEFunction, ys; outside = :error)
     G = LinearIndices(Tuple(c(b)))
     K = sort!([G[j] << 32 + e for (e, (p, q)) in pairs(B) for j in c(p):c(q)])
     OhMyThreads.tmap(ys) do z
-        # among the cells of y's bucket whose box contains y, the one where the least barycentric λ of y is largest
-        y = eltype(m.x)(z)
-        λ(e) = (xs = coords(m, e); geometry(xs).G * (y - mid(xs)) .+ 1 / length(xs))
-        s, e = maximum(view(K, searchsorted(K, G[c(y)] << 32; by = k -> k >> 32)); init = (-Inf, 1)) do k
-            i = k % 2^32
-            p, q = B[i]
-            all(p .≤ y .≤ q) ? (minimum(λ(i)), i) : (-Inf, 1)
+        # among the cells of the bucket of y whose box contains y, the one where the least barycentric λ of y is largest. On
+        # periodic meshes y is wrapped into the fundamental domain, the buckets and boxes of its images w are searched too (a
+        # box lies around the cell's first vertex), and λ is taken in the cell unwrapped near y.
+        y = image(m.period, eltype(m.x)(z))
+        λ(e) = (xs = coords(m, e, y); geometry(xs).G * (y - mid(xs)) .+ 1 / length(xs))
+        s, e = maximum(images(m.period, y); init = (-Inf, 1)) do w
+            maximum(view(K, searchsorted(K, G[c(w)] << 32; by = k -> k >> 32)); init = (-Inf, 1)) do k
+                i = k % 2^32
+                p, q = B[i]
+                all(p .≤ w .≤ q) ? (minimum(λ(i)), i) : (-Inf, 1)
+            end
         end
         v = map((Y, o) -> at(Y, uh.u[o .+ Y.dofs[e]], λ(e)), fields(uh.fields), offsets(uh.fields))
         s < -1e-10 ? (outside isa Symbol ? error("evaluate: the point $y lies outside the mesh (pass `outside = NaN`, or another value, to return that value for such points)") : outside) :

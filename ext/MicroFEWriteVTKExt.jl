@@ -7,11 +7,13 @@ function MicroFE.writevtk(file, m::Mesh{D,N}; f...) where {D,N}
     D < 4 && N < 5 || error("VTK output supports meshes with d ≤ 3 and D ≤ 3 only")
     # (name, field, field coefficients) of every field; multi-field functions get numbered names
     F = [(string(k, h.fields isa Field ? "" : j), Y, h.u[dofrange(h.fields, j)]) for (k, h) in f for (j, Y) in pairs(fields(h.fields))]
-    # output points: the mesh vertices, or separate points for every cell (q: their vertices) if some field is DG-P1
-    g = any(F -> F[2] isa Field{1,<:Any,true}, F)
+    # output points: the mesh vertices, or separate points for every cell (q: their vertices) if some field is DG-P1 or the
+    # mesh is periodic (its cells unwrapped)
+    g = m.period !== nothing || any(F -> F[2] isa Field{1,<:Any,true}, F)
     c = stack(m.cells)
     q = g ? vec(c) : (:)
-    vtk_grid(file, stack(m.x[q]), MeshCell.(Ref((VTKCellTypes.VTK_LINE, VTKCellTypes.VTK_TRIANGLE, VTKCellTypes.VTK_TETRA)[N-1]), eachcol(g ? LinearIndices(c) : c))) do v
+    vtk_grid(file, stack(g ? [y for e in eachindex(m.cells) for y in MicroFE.coords(m, e)] : m.x),
+             MeshCell.(Ref((VTKCellTypes.VTK_LINE, VTKCellTypes.VTK_TRIANGLE, VTKCellTypes.VTK_TETRA)[N-1]), eachcol(g ? LinearIndices(c) : c))) do v
         v["ctag", VTKCellData()] = m.ctag
         for (n, Y, u) in F
             Y.mesh === m || error("writevtk: field $n does not live on the mesh that is written")

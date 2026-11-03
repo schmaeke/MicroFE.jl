@@ -65,8 +65,8 @@ Write `mesh` and the `FEFunction`s given as keyword arguments to the VTK file `f
 
 - Continuous `P1` fields become point data, `P0` fields cell data, and the cell tags are written as `ctag`. Global
   constant fields ([`R`](@ref P0)) become field data: an array of their `C` values.
-- If any field is a discontinuous `P1` field, the mesh is written with separate points for every cell, and all `P1`
-  fields become point data on it.
+- If any field is a discontinuous `P1` field, or the mesh is [`periodic`](@ref), the mesh is written with separate points
+  for every cell (the cells of a periodic mesh unwrapped), and all `P1` fields become point data on it.
 - Fields with several components are written as vectors (2D vectors in a 2D mesh are padded to 3 components so that
   ParaView shows them as arrows). A multi-field `FEFunction` passed as `u` is written as `u1`, `u2`, …; to name the
   fields, pass them one by one, e.g. `writevtk("out", mesh; u = uh[1], p = uh[2])`.

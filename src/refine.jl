@@ -37,7 +37,7 @@ function refine(m::Mesh{D,N}, marked) where {D,N}
             γ = N - 1 - g % (N - 1)
             g < z || error("refine: cells cannot be bisected more than $z times")
             b = v[SA[1, γ + 1]]
-            j = get!(() -> (push!(s, 0); length(push!(x, mid(x[b])))), M, minmax(b...))
+            j = get!(() -> (push!(s, 0); length(push!(x, centroid(m.period, x[b])))), M, minmax(b...))
             s[b] .= l
             # children (v₀…v_{γ-1}, v′, v_{γ+1}…) and (v₁…v_γ, v′, v_{γ+1}…); the facet between them is untagged. Bisections
             # with γ ≤ 2 append the child's index (0 first, 1 second) to the path, which coarsening cannot infer
@@ -139,9 +139,10 @@ function transfer(uh, r, X = rebuild(uh.fields, r.mesh))
     map(fields(uh.fields), fields(X), offsets(uh.fields), offsets(X)) do Y, Z, o, q
         m, U = Y.mesh, c -> uh.u[o .+ Y.dofs[c]]
         for (e, p) in enumerate(haskey(r, :parent) ? r.parent : r.children)
+            # (the old cells unwrapped near the new one, on periodic meshes)
             xs = coords(Z.mesh, e)
-            vh.u[q .+ Z.dofs[e]] = p isa Integer ? lift(Y, U(p), coords(m, p), xs) : p[2] < 1 ? U(p[1]) :
-                                   fold(Y, U(p[1]), U(p[2]), γ(m, p[1]), xs, coords(m, p[1]), coords(m, p[2]))
+            vh.u[q .+ Z.dofs[e]] = p isa Integer ? lift(Y, U(p), coords(m, p, xs[1]), xs) : p[2] < 1 ? U(p[1]) :
+                                   fold(Y, U(p[1]), U(p[2]), γ(m, p[1]), xs, coords(m, p[1], xs[1]), coords(m, p[2], xs[1]))
         end
     end
     vh
