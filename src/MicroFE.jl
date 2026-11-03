@@ -3,7 +3,7 @@
 
 Compact finite elements on simplices of any dimension: `P0`/`P1` fields, CG or DG per field, multi-component and
 multi-field forms, nonlinear residuals with exact Jacobians, conforming local refinement and threaded assembly.
-See `DESIGN.md` for the architecture.
+See `CONTRIBUTING.md` for the architecture.
 """
 module MicroFE
 

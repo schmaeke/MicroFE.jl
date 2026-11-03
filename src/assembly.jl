@@ -1,4 +1,4 @@
-# T5/T6 — sparsity, threaded assembly of 0/1/2-forms on cells and facets, linearization. Contract: DESIGN.md.
+# Sparsity, threaded assembly of 0/1/2-forms on cells and facets, linearization. Design: CONTRIBUTING.md.
 #
 # Internals. Every form is a 1-form (or a 0-form) in one test argument, differentiated with nested ForwardDiff duals:
 # - The local dofs of an argument on an item (a cell or a facet) form a nested tuple, fields outer and sides inner, of

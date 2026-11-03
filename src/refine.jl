@@ -1,5 +1,5 @@
-# T7 — conforming local refinement by bisection, coarsening (merging bisection siblings) and field transfer. Contract:
-# DESIGN.md (Maubach bisection, DGS initialisation). The bookkeeping shared with submesh (marks, nbft, state, derived) is in
+# Conforming local refinement by bisection, coarsening (merging bisection siblings) and field transfer. Design:
+# CONTRIBUTING.md (Maubach bisection, DGS initialisation). The bookkeeping shared with submesh (marks, nbft, state, derived) is in
 # mesh.jl.
 
 """
@@ -21,7 +21,7 @@ when `s` is a multiple of `d`.
 refinement.
 
 Algorithm: Maubach's bisection rule on the colour-sorted vertex order set up by [`Mesh`](@ref) (Diening, Gehring,
-Storn 2025): a cell `(v₀, …, v_d)` with `g` previous bisections is split at the midpoint of `(v₀, v_γ)`,
+Storn 2026): a cell `(v₀, …, v_d)` with `g` previous bisections is split at the midpoint of `(v₀, v_γ)`,
 `γ = d - g mod d`. The closure bisects every cell containing an edge split in this call until none is left. Cells can
 be bisected up to `32 max(d, 2)` times (the capacity of the bisection path that [`coarsen`](@ref) needs).
 """

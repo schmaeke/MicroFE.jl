@@ -1,4 +1,4 @@
-# T3 — evaluated shape functions and coefficients, Zero algebra, differential and facet operators. Contract: DESIGN.md.
+# Evaluated shape functions and coefficients, Zero algebra, differential and facet operators. Design: CONTRIBUTING.md.
 #
 # Representation: an evaluated argument is a ForwardDiff dual number with the private tag `ShapeTag` (value = function
 # value, partials = gradient); vector fields are `SVector`s of such duals. Arithmetic and arbitrary Julia functions act

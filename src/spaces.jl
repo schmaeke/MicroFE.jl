@@ -1,4 +1,4 @@
-# T4 — element types, fields, dof numbering (CG/DG), Dirichlet sets, FE functions. Contract: DESIGN.md.
+# Element types, fields, dof numbering (CG/DG), Dirichlet sets, FE functions. Design: CONTRIBUTING.md.
 
 """
     P0, P1, R

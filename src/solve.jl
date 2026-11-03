@@ -1,4 +1,4 @@
-# T8 — Dirichlet elimination. Contract: DESIGN.md.
+# Dirichlet elimination. Design: CONTRIBUTING.md.
 
 """
     solve!(uh, A, b; solver = \\)

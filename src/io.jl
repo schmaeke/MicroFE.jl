@@ -1,4 +1,4 @@
-# T9 — Gmsh import (thin msh 4.1 ASCII reader) and the VTK entry point implemented by the WriteVTK extension.
+# Gmsh import (thin msh 4.1 ASCII reader) and the VTK entry point implemented by the WriteVTK extension.
 
 """
     readmesh(file; D = automatic)

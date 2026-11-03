@@ -1,4 +1,4 @@
-# T2 — affine simplex geometry for any d ≤ D. Contract: DESIGN.md.
+# Affine simplex geometry for any d ≤ D. Design: CONTRIBUTING.md.
 
 """
     geometry(xs::SVector{N,SVector{D,T}}) -> (; G, vol, h)

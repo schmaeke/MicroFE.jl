@@ -1,5 +1,5 @@
-# T2 — barycentric quadrature rules on simplices of any dimension, all with positive weights: the centroid, an N-point rule
-# for degree 2 and conical Gauss–Jacobi products (FastGaussQuadrature) otherwise. Contract: DESIGN.md.
+# Barycentric quadrature rules on simplices of any dimension, all with positive weights: the centroid, an N-point rule
+# for degree 2 and conical Gauss–Jacobi products (FastGaussQuadrature) otherwise. Design: CONTRIBUTING.md.
 
 # Conical (Stroud/Duffy) product rule with n points per direction on the simplex with N vertices, exact for degree 2n-1:
 # the N-vertex rule from the (N-1)-vertex one by λ = ((1-t)μ, t), t = (1+x)/2 for the Gauss–Jacobi(N-2, 0) points x.

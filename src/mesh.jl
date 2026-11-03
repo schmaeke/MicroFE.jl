@@ -1,10 +1,10 @@
-# T1 — mesh data, topology, colouring, ordering, Kuhn triangulation. Contract: DESIGN.md.
+# Mesh data, topology, colouring, ordering, Kuhn triangulation. Design: CONTRIBUTING.md.
 
 """
     Mesh(x, cells; ctag = zeros, facettags = [], cnames = Dict(), fnames = Dict(), colors = greedy)
 
 Conforming mesh of `N`-vertex simplices (topological dimension `N-1`) embedded in `ℝ^D`. All data lives in flat
-arrays (see `DESIGN.md`); construction computes facets, boundary tags and colourings, and renumbers vertices and
+arrays (see `CONTRIBUTING.md`); construction computes facets, boundary tags and colourings, and renumbers vertices and
 cells for locality.
 
 - `x`: vertex coordinates, a vector of `SVector{D}` or a `D × nv` matrix.
@@ -14,7 +14,7 @@ cells for locality.
 - `cnames`, `fnames`: physical group name → cell tag / facet tag, for selecting by name. They are separate because
   cell and facet tags are numbered independently (as in Gmsh).
 - `colors`: a proper vertex colouring (one integer per vertex, distinct within every cell). The vertices of each cell
-  are sorted by ascending colour, which initialises bisection refinement (Diening, Gehring, Storn 2025). Defaults to a
+  are sorted by ascending colour, which initialises bisection refinement (Diening, Gehring, Storn 2026). Defaults to a
   greedy colouring.
 
 Cells are renumbered along a Morton (Z-order) curve through their centroids and vertices in order of first use by the
