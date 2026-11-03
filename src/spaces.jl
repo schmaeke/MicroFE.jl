@@ -147,6 +147,56 @@ function interpolate!(uh::FEFunction, f; dofs = eachindex(uh.u))
 end
 
 """
+    evaluate(uh, points; outside = :error)
+    uh(x)
+
+Values of the finite element function `uh` at the physical `points` (a vector of points, each an `SVector` or a vector
+of `D` coordinates; e.g. `eachcol(X)` for a `D × n` matrix), as a vector with one value per point: a number for a
+scalar field, an `SVector` of its components for a vector field, and for a multi-field function a tuple with one such
+value per field (`R` fields: their constant). `uh(x)` evaluates a single point.
+
+Each point is located in the mesh: candidate cells are those whose bounding boxes touch the point's bucket in a uniform
+grid of about one bucket per cell, and the point goes to the cell in which its least barycentric coordinate is largest,
+so points on facets, edges and vertices are found (a discontinuous field takes the value of one of the cells there). The
+points are processed in parallel, without heap allocations per point; each call builds the search structure, which costs
+about as much as a sweep over the cells, so evaluate many points in one call rather than calling `uh(x)` in a loop. A
+point outside the mesh (beyond a relative tolerance of `1e-10`) is an error, unless `outside` gives the value to return
+for it (any value but a `Symbol`), e.g. `outside = NaN` or `outside = nothing`; the result is then a vector of the union
+of both types. On meshes of dimension `d < D` (surfaces) the points must lie on the mesh.
+"""
+function evaluate(uh::FEFunction, ys; outside = :error)
+    m = msh(uh)
+    # cell boxes (lower and upper corner), widened by 1e-10 of the cell's diameter
+    B = [(xs = coords(m, e); r = 1e-10diam(xs); (min.(xs...) .- r, max.(xs...) .+ r)) for e in eachindex(m.cells)]
+    # A uniform grid of buckets over the vertices' box [a, b], about one per cell (spacing h; the extents are padded by 1 %
+    # of the largest, so flat directions get few buckets), the bucket c(x) of a point (clamped to the grid, so a box that
+    # contains a point touches its bucket; c(b) is the last bucket); keys G[bucket] << 32 + cell of each cell in each
+    # bucket its box touches, sorted
+    a, b = (reduce((p, q) -> f.(p, q), m.x) for f in (min, max))
+    h = (prod(b - a .+ maximum(b - a) / 100) / length(B))^(1 / length(a))
+    c(x) = CartesianIndex(Tuple(floor.(Int, clamp.((x - a) / h, 0, (b - a) / h)) .+ 1))
+    G = LinearIndices(Tuple(c(b)))
+    K = sort!([G[j] << 32 + e for (e, (p, q)) in pairs(B) for j in c(p):c(q)])
+    OhMyThreads.tmap(ys) do z
+        # among the cells of y's bucket whose box contains y, the one where the least barycentric λ of y is largest
+        y = eltype(m.x)(z)
+        λ(e) = (xs = coords(m, e); geometry(xs).G * (y - mid(xs)) .+ 1 / length(xs))
+        s, e = maximum(view(K, searchsorted(K, G[c(y)] << 32; by = k -> k >> 32)); init = (-Inf, 1)) do k
+            i = k % 2^32
+            p, q = B[i]
+            all(p .≤ y .≤ q) ? (minimum(λ(i)), i) : (-Inf, 1)
+        end
+        v = map((Y, o) -> at(Y, uh.u[o .+ Y.dofs[e]], λ(e)), fields(uh.fields), offsets(uh.fields))
+        s < -1e-10 ? (outside isa Symbol ? error("evaluate: the point $y lies outside the mesh (pass `outside = NaN`, or another value, to return that value for such points)") : outside) :
+        uh.fields isa Field ? v[1] : v
+    end
+end
+(uh::FEFunction)(x) = only(evaluate(uh, [x]))
+
+# value of field Y with local coefficients U at barycentrics λ (P0, R: their constant)
+at(::Field{K,C,G,L}, U, λ) where {K,C,G,L} = (w = reshape(U, Size(C, L ÷ C)) * (K > 0 ? λ : SA[1.0]); C < 2 ? w[1] : w)
+
+"""
     fixeddofs(X)
 
 Sorted global indices of the Dirichlet-constrained dofs of the field or field tuple `X`. See also [`freedofs`](@ref).

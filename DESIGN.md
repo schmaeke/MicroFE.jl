@@ -132,6 +132,7 @@ X = (u, p); uh = FEFunction(X)               # zero coefficients; FEFunction(X, 
 interpolate!(uh, x -> (SA[0, 0, 1], 0.0))    # nodal interpolation (P0: centroid); one function per field via tuple
 interpolate!(uh, g; dofs = fixeddofs(X))     # only these dofs (indices into uh.u), e.g. the Dirichlet values
 interpolate!(uh[1], x -> SA[0, 0, 1])        # uh[i]: field i of a multi-field function, coefficients a view into uh.u
+v = evaluate(uh, points; outside = :error)  # values at physical points (bucket grid search, threaded); uh(x) for one point
                                              # R fields have no dof points: interpolate! leaves them unchanged (their tuple entry is ignored)
 A = assemble(X, X) do (u, p), (v, q), (; x)  # arity 2: trial first, test second; rows = test dofs
     2μ * ε(u) ⋅ ε(v) - p * div(v) - q * div(u)
@@ -190,7 +191,7 @@ writevtk("out", mesh; u = uh[1], p = uh[2])  # named fields of a multi-field fun
 | `geometry.jl` | `geometry(xs::SVector{N,SVector{D}}) -> (; G, vol, h)` | `G::SMatrix{N,D}` holds the rows `∇λ_k`, computed as `J⁺ = (JᵀJ)⁻¹Jᵀ`, `∇λ₁ = -Σ`. `vol = √det(JᵀJ)/d!`. The facet opposite `k` has outward normal `-∇λ_k/‖∇λ_k‖` and measure `d·vol·‖∇λ_k‖`. Works for `d < D`. |
 | `quadrature.jl` | `rule(Val(N), degree) -> (λs::SVector{Q,SVector{N}}, ws::SVector{Q})` | Barycentric points, weights sum to 1. These are compile-time constants (P1 values are the barycentric coordinates themselves). Facet rules come from `rule(Val(N-1), q)` with a zero inserted at the local index. `GrundmannMoeller.grundmann_moeller(T, Val(d), p)` already returns barycentric `SVector{d+1}` points with weights summing to 1. It accepts **odd degrees only**, so even degrees round up, and it has **negative weights from degree 3**. The agent decides whether degree 2 (P1 mass matrices) needs a positive `d+1`-point rule. |
 | `shapes.jl` | `shape(val, grad)`, `Zero()`, two-sided `sides(a, b)`; `∇ div ε curl inside outside jump avg`, `value` | The representation is the agent's choice (an explicit struct or ForwardDiff duals), gated by the allocation and benchmark tests. A result of `Zero` means the entry is skipped. |
-| `spaces.jl` | `Field`, `FEFunction`, `ndofs`, `offsets(X)`, `freedofs`, `fixeddofs`, `dofrange`, `interpolate!`, `dofpoints` | Dirichlet selectors: a facet tag name or number (vertices of those boundary facets) or a predicate on dof points. Requesting `dirichlet` on a DG or `R` field is an error. |
+| `spaces.jl` | `Field`, `FEFunction`, `ndofs`, `offsets(X)`, `freedofs`, `fixeddofs`, `dofrange`, `interpolate!`, `dofpoints`, `evaluate` | Dirichlet selectors: a facet tag name or number (vertices of those boundary facets) or a predicate on dof points. Requesting `dirichlet` on a DG or `R` field is an error. |
 | `io.jl` | `readmesh(file; D)` | Linear simplices (gmsh types 1, 2, 4); any other element type in the top dimension raises an error. Lower-dimensional groups other than `d-1` are ignored. Without physical groups, all top-dimensional elements are used, untagged. `D` defaults to the number of leading coordinate axes that aren't identically zero (at least `d`). Tests generate meshes with the installed `gmsh` binary and skip when it is missing. |
 | `assembly.jl` | `assemble`, `assemble!`, `sparsity`, `linearize`, `linearize!` | Call integrands as `value(@inline f(args..., p))`, inlined at the call site, so unused gradient work is removed; without it Stokes runs about 3× slower. Skip entries whose result `isa Zero`. Rule degrees must be compile-time constants (`rule(Val(N), Val(p))`), so pass the `degree` keyword through a function barrier. On interior facets, `facetrule` points follow the inside cell's local vertex order: permute them to the outside cell's order by global vertex ids. Shapes are ForwardDiff duals with the outermost tag `ShapeTag`, and Jacobian duals nest inside them. Scattering into CSC goes through the scatter map of a `Pattern` (built by `sparsity`), else a search in the column. Threading runs over colours with OhMyThreads; one colour is a parallel region, its blocks split into one contiguous chunk per thread (whole blocks, so neighbouring items stay on one thread and in cache). Entries that every item writes to (vector entries of `R` test functions, `(R, R)` matrix entries) race under any colouring: on several threads each chunk adds them to its own dense window over the `R` rows and columns (allocated once per call, one per thread), and the windows are added to `A`/`b` after the colours. Other `R` entries (`R` row × other column, other row × `R` column) hit distinct positions within a colour. On one thread everything goes straight to `A`/`b`. |
 
@@ -219,6 +220,10 @@ Read the docstrings in the source files for details.
 - **spaces.jl**
   - `fields(X)` returns a tuple of fields.
   - `ndofs(X)`, `offsets(X)` (one per field), `comps(field)`, `dofpoints(field)` (empty for `R`).
+  - `evaluate(uh, points)`: cells are found through a uniform grid of about one bucket per cell (sorted keys
+    `bucket << 32 + cell` for every bucket a cell's box touches); a point goes to the candidate cell where its least
+    barycentric coordinate is largest. P1 values are the barycentrics times the local coefficients (`at`). Threaded over the
+    points, no heap allocation per point.
 
 ## Refinement — Maubach bisection with Diening–Gehring–Storn initialisation
 

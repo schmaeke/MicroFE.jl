@@ -142,3 +142,44 @@ end
     @test uh.u[end-2:end] == 1:3
     @test offsets((λ, u)) == (0, 3) && fixeddofs((λ, Field(m, P1; dirichlet = "x1-"))) == 3 .+ Field(m, P1; dirichlet = "x1-").fixed
 end
+
+@testset "evaluate" begin
+    prand(D, i) = SVector{D}([hash((i, k)) / typemax(UInt) for k in 1:D])
+    # a linear function (exact in P1, continuous and DG), a vector P1 field, P0 and R; vertices, centroids, facet midpoints
+    # and random points
+    g(x) = 2x[1] - 3x[end] + 1
+    for m in (cubemesh(5, 7), cubemesh(3, 4, 5), cubemesh(0:0.25:1))
+        D = length(m.x[1])
+        uh = interpolate!(FEFunction(Field(m, P1)), g)
+        dh = interpolate!(FEFunction(Field(m, P1; dg = true)), g)
+        vh = interpolate!(FEFunction((Field(m, P1, D), Field(m, P0), Field(m, R))), x -> (x, x[1], 0.0))
+        vh[3].u .= 7
+        pts = [m.x; [MicroFE.mid(m.x[c]) for c in m.cells]; [MicroFE.mid(m.x[MicroFE.facetverts(m, f)]) for f in eachindex(m.fcell)]; [prand(D, i) for i in 1:100]]
+        @test evaluate(uh, pts) ≈ g.(pts) && evaluate(dh, pts) ≈ g.(pts)
+        w = evaluate(vh, pts)
+        @test w isa Vector{Tuple{D > 1 ? SVector{D,Float64} : Float64,Float64,Float64}} && all(i -> isapprox(SVector{D}(w[i][1]), pts[i]; atol = 1e-13) && w[i][3] == 7, eachindex(pts))
+        @test getindex.(w[length(m.x)+1:length(m.x)+length(m.cells)], 2) ≈ [MicroFE.mid(m.x[c])[1] for c in m.cells]   # P0: the cell's value
+        @test uh(m.x[3]) ≈ g(m.x[3]) && evaluate(uh, eachcol(stack(pts[1:3]))) ≈ g.(pts[1:3])
+        @test_throws "outside the mesh" evaluate(uh, [fill(1.5, D)])
+        w = evaluate(uh, [fill(1.5, D), m.x[1]]; outside = NaN)
+        @test isnan(w[1]) && w[2] ≈ g(m.x[1]) && evaluate(uh, [fill(-1.0, D)]; outside = nothing) == [nothing]
+    end
+    # a strongly graded mesh (cells from 1/4 down to 2^-12 near a corner, a few large cells): the bucket grid finds every
+    # point, also on the boundary and close outside it; no allocations per point, inferred
+    m = cubemesh(4, 4, 4)
+    for k in 1:30
+        m = refine(m, x -> sqrt(sum(abs2, x)) < 2.0^(-k / 3) / 4)[1]
+    end
+    f(x) = sin(3x[1]) + x[2] * x[3]
+    uh = interpolate!(FEFunction(Field(m, P1)), f)
+    pts = [[prand(3, i) for i in 1:300]; [1e-3 * prand(3, i) for i in 1:300]; m.x[1:50:end]]
+    # the P1 interpolant: f at the vertices, and linear on the cell containing the point (between the extremes of its vertices)
+    @test evaluate(uh, m.x) ≈ f.(m.x) && @inferred(evaluate(uh, pts)) isa Vector{Float64}
+    @test all(((y, v),) -> -1 - 1e-12 ≤ v ≤ 2 + 1e-12, zip(pts, evaluate(uh, pts)))
+    @test isequal(evaluate(uh, [SA[1 + 1e-6, 0.5, 0.5], SA[-1e-3, 1e-4, 1e-4], SA[0.5, 0.5, 0.5]]; outside = NaN)[1:2], [NaN, NaN])
+    lh = interpolate!(FEFunction(Field(m, P1, 2)), x -> SA[x[1] - 2x[2], x[3]])
+    @test evaluate(lh, pts) ≈ [SA[x[1] - 2x[2], x[3]] for x in pts]
+    # per call: the search structure, the result and the per-chunk results of the threads, nothing per point
+    nal(p) = (evaluate(uh, p); @allocated evaluate(uh, p))
+    @test nal(pts) - nal(pts[1:10]) < 64 * length(pts)
+end
