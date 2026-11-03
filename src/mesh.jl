@@ -283,10 +283,10 @@ The periodic mesh (a torus in the paired directions) made from `mesh` by identif
 vertices of the boundary facets selected by `b` with those of `a`. The translation between the two sides is found
 automatically (the difference of their vertex centroids), and their vertices must match one to one under it, as in
 meshes made periodic in Gmsh with `Periodic Curve` or `Periodic Surface`: every vertex of side `b` must have a partner on
-side `a` within `1e-6` of the period length (so coordinate noise from the CAD kernel does not matter; vertices of a side
-must be farther apart than twice that). Matching takes `O(n log n)` time for `n` vertices per side. `a` and `b` are
-facet selectors as in [`Boundary`](@ref): tag names or numbers, predicates on facet midpoints, or vectors of these. For
-example
+side `a` within `1e-6` of the period length (so coordinate noise from the CAD kernel does not matter). The partner is
+the nearest vertex of side `a`, found in a k-d tree, so the vertices of a side may be arbitrarily close to each other,
+and matching takes `O(n log n)` time for `n` vertices per side. `a` and `b` are facet selectors as in
+[`Boundary`](@ref): tag names or numbers, predicates on facet midpoints, or vectors of these. For example
 ```julia
 mesh = periodic(readmesh("channel.msh"), "inlet" => "outlet")
 mesh = periodic(cubemesh(16, 16), "x1-" => "x1+", "x2-" => "x2+")   # as cubemesh(16, 16; periodic = (1, 2))
@@ -317,8 +317,6 @@ function periodic(m::Mesh, ps::Pair...; colors = nothing)
         end
         i
     end
-    # a generic unit direction along which vertices are sorted for matching (√1, √2, … are rationally independent)
-    w = normalize(sqrt.(eachindex(x[1])))
     tc = map(ps) do (a, b)
         # 1. The two sides: the vertices U and V of the boundary facets selected by a and b, and the translation t from side a
         #    to side b, the difference of their centroids. The facets of side b will coincide with those of side a, and lose
@@ -328,16 +326,13 @@ function periodic(m::Mesh, ps::Pair...; colors = nothing)
         length(U) == length(V) > 0 || error("periodic: the paired boundary parts must have the same (nonzero) number of vertices")
         t = mid(x[V]) - mid(x[U])
         δ = 1e-6norm(t)
-        # 2. Matching: the partner of a vertex v ∈ V is the vertex u ∈ U within δ of y = x[v] - t. Its coordinate along w is at
-        #    least w ⋅ y - δ (as |w ⋅ (x[u] - y)| ≤ ‖x[u] - y‖), so with U sorted along w, the search starts at the first such
-        #    vertex, found by bisection, and ends after about one candidate: O(n log n) in all, and coordinate noise well
-        #    below δ does not matter. The classes of v and u merge.
-        sort!(U; by = u -> w ⋅ x[u])
-        k = [w ⋅ x[u] for u in U]
+        # 2. Matching: the partner of a vertex v ∈ V is the vertex u ∈ U nearest to x[v] - t, found in a k-d tree of side a
+        #    (O(n log n) in all), and must lie within δ of it (so coordinate noise well below δ does not matter, while the
+        #    vertices of a side may be arbitrarily close). The classes of v and u merge.
+        T = NearestNeighbors.KDTree(x[U])
         for v in V
-            y = x[v] - t
-            i = findnext(u -> norm(x[u] - y) ≤ δ, U, searchsortedfirst(k, w ⋅ y - δ))
-            i === nothing && error("periodic: the vertex $(x[v]) has no partner on the other side; the paired boundary parts must match by a translation")
+            i, d = NearestNeighbors.nn(T, x[v] - t)
+            d ≤ δ || error("periodic: the vertex $(x[v]) has no partner on the other side; the paired boundary parts must match by a translation")
             r[g(v)] = g(U[i])
         end
         t, mid(x[U]) + t / 2

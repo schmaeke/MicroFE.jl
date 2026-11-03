@@ -240,9 +240,9 @@ sides are ordinary interior facets (tagged with the tag of side `a`). The mesh c
 parameter `P`, so other meshes pay nothing).
 
 `periodic` works in five steps per pair, then for the whole lattice: (1) the vertices of both sides, and the translation
-`t` as the difference of their centroids; (2) matching: each vertex `v` of side `b` gets the vertex of side `a` within
-`δ = 1e-6 |t|` of `x[v] - t`, searched in side `a` sorted along a generic direction `w` from the first vertex whose
-coordinate along `w` reaches `w ⋅ (x[v] - t) - δ` (bisection, so `O(n log n)`, robust to coordinate noise well below `δ`),
+`t` as the difference of their centroids; (2) matching: each vertex `v` of side `b` gets the vertex of side `a` nearest
+to `x[v] - t`, from a k-d tree (NearestNeighbors.jl) of side `a` built once per pair (so `O(n log n)`), which must lie
+within `δ = 1e-6 |t|` of it (robust to coordinate noise well below `δ`; the vertices of a side may be arbitrarily close),
 and the vertex classes are merged by union-find; (3) the lattice, with `o` midway between the sides of each pair in its
 lattice coordinate; (4) every cell must span less than half a period in each lattice coordinate (at least 3 cells across
 every period); (5) the mesh on the class representatives. `cubemesh(…; periodic)` keeps the parity colouring when every

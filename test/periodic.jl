@@ -63,6 +63,11 @@ end
     @test length(p.x) == length(q.x) == 7 * 6 * 5 && all(f -> f[2] > 0, p.fcell) && length(p.fcell) == length(q.fcell)
     @test isapprox(p.period.A, I; atol = 1e-7) && isapprox(assemble(_ -> 1.0, p), 1; rtol = 1e-6)
     @test all(k -> isapprox(assemble(_ -> 1.0, p; on = Interior("x$k-")), 1; rtol = 1e-6), 1:3) && isempty(selectfacets(p, "x1+"; boundary = false))
+    # vertices of a side may be much closer than the tolerance 1e-6 of the period (here 5e-7 apart): the partner is the
+    # nearest vertex, so the two close vertices stay distinct and every cell keeps distinct vertices
+    s = cubemesh(range(0, 1, 4), [0, 0.3, 0.3 + 5e-7, 0.6, 1]; periodic = (1,))
+    @test length(s.x) == 3 * 5 && all(allunique, s.cells) && all(e -> pvol(coords(s, e)) > 0, eachindex(s.cells))
+    @test assemble(_ -> 1.0, s) ≈ 1 && assemble(_ -> 1.0, s; on = Interior("x1-")) ≈ 1 && assemble(_ -> 1.0, s; on = Boundary()) ≈ 2
     # the same mesh with partners 1e-4 of the period apart does not match; neither do sides with different vertex counts
     @test_throws "no partner" periodic(noisy(1e-4), "x1-" => "x1+")
     @test_throws "same (nonzero) number" periodic(refine(refine(cubemesh(4, 4), x -> x[1] < 0.25)[1], x -> x[1] < 0.25)[1], "x1-" => "x1+")

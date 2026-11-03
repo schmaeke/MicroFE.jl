@@ -20,7 +20,7 @@ It holds the contracts, the API and the task list.
 - **Internals** may be terse: short local names, comprehensions, broadcasting, dispatch, `Val` and static sizes. Never
   golf in a way that costs type stability or speed.
 - **Use packages instead of reimplementing.** Allowed: Julia stdlibs, StaticArrays, ForwardDiff, FastGaussQuadrature,
-  OhMyThreads, and (extensions only) WriteVTK. Finite element, mesh or assembly frameworks (Ferrite, Gridap,
+  NearestNeighbors, OhMyThreads, and (extensions only) WriteVTK. Finite element, mesh or assembly frameworks (Ferrite, Gridap,
   …) are banned from `src/` and `ext/`; Ferrite appears only in `bench/` as the reference.
 - **Never add, remove, update or instantiate packages yourself.** That includes editing `[deps]`. Propose it with a
   reason and wait for the maintainers.
