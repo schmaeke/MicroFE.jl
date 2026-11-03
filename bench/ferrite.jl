@@ -1,5 +1,5 @@
 # Ferrite reference for bench/assembly.jl: 3D Poisson and linear elasticity, P1 on tetrahedra, idiomatic fast path
-# (CellValues, preallocated pattern, start_assemble/assemble!, colouring-based threading with per-task scratch).
+# (CellValues, preallocated pattern, start_assemble/assemble!, coloring-based threading with per-task scratch).
 # Included from bench/assembly.jl; run with `julia --project=bench -t N bench/assembly.jl`.
 module FerriteRef
 
@@ -61,7 +61,7 @@ function work!(s, kernel!, cells)
     end
 end
 
-# threaded over colours, one chunk per task; serial in cell order (idiomatic CellIterator order)
+# threaded over colors, one chunk per task; serial in cell order (idiomatic CellIterator order)
 function assemble_global!(P, kernel!, scratches)
     fill!(P.K.nzval, 0)
     nt = length(scratches)

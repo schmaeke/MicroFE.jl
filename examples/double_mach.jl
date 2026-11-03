@@ -83,7 +83,7 @@ end
 
 # Refinement indicator per cell: the sum of the relative density jumps over its facets (the facet integral divided by
 # the facet diameter h, its length). It stays about the same at a shock, which spreads over a few cells on any mesh, and
-# decreases with h where the density is smooth. Then each cell gets the sum of its neighbours' indicators, too, so the
+# decreases with h where the density is smooth. Then each cell gets the sum of its neighbors' indicators, too, so the
 # refined band is wide enough for the shocks to stay inside it until the next adaptation.
 function indicator(U, Q)
     η = assemble((u, v, (; h)) -> abs(jump(u)[1]) / avg(u)[1] / h * (inside(v) + outside(v)), U, Q; on = Interior())

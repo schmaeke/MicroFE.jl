@@ -1,10 +1,10 @@
-# Mesh data, topology, colouring, ordering, Kuhn triangulation. Design: CONTRIBUTING.md.
+# Mesh data, topology, coloring, ordering, Kuhn triangulation. Design: CONTRIBUTING.md.
 
 """
     Mesh(x, cells; ctag = zeros, facettags = [], cnames = Dict(), fnames = Dict(), colors = greedy)
 
 Conforming mesh of `N`-vertex simplices (topological dimension `N-1`) embedded in `ℝ^D`. All data lives in flat
-arrays (see `CONTRIBUTING.md`); construction computes facets, boundary tags and colourings, and renumbers vertices and
+arrays (see `CONTRIBUTING.md`); construction computes facets, boundary tags and colorings, and renumbers vertices and
 cells for locality.
 
 - `x`: vertex coordinates, a vector of `SVector{D}` or a `D × nv` matrix.
@@ -13,21 +13,21 @@ cells for locality.
 - `facettags`: `vertices => tag` pairs tagging boundary or interior facets (vertex order does not matter).
 - `cnames`, `fnames`: physical group name → cell tag / facet tag, for selecting by name. They are separate because
   cell and facet tags are numbered independently (as in Gmsh).
-- `colors`: a proper vertex colouring (one integer per vertex, distinct within every cell). The vertices of each cell
-  are sorted by ascending colour, which initialises bisection refinement (Diening, Gehring, Storn 2026). Defaults to a
-  greedy colouring.
+- `colors`: a proper vertex coloring (one integer per vertex, distinct within every cell). The vertices of each cell
+  are sorted by ascending color, which initializes bisection refinement (Diening, Gehring, Storn 2026). Defaults to a
+  greedy coloring.
 
 Cells are renumbered along a Morton (Z-order) curve through their centroids and vertices in order of first use by the
 renumbered cells; vertices used by no cell are dropped. Errors are raised for non-conforming input (a facet shared by
-more than two cells), for tagged facets that are not facets of the mesh and for improper colourings.
+more than two cells), for tagged facets that are not facets of the mesh and for improper colorings.
 
 The refinement state of each cell is its vertex order, its number of bisections `gen` (0 for constructed meshes) and its
 bisection path bits `path`, which [`coarsen`](@ref) needs to undo bisections.
 
 Periodic meshes (see [`periodic`](@ref)) are tori: cells refer to the identified vertex directly, so the topology
-(facets, colourings, continuous dofs, refinement and coarsening) needs no special case, and `period` holds the period
+(facets, colorings, continuous dofs, refinement and coarsening) needs no special case, and `period` holds the period
 lattice: `nothing` for meshes that are not periodic, else `(; A, B, o)` with the period vectors as the columns of `A`,
-the lattice coordinates `B = A⁺` (so `B * x` are the coordinates of `x` in periods) and the centre `o` of the fundamental
+the lattice coordinates `B = A⁺` (so `B * x` are the coordinates of `x` in periods) and the center `o` of the fundamental
 domain. The coordinates of a cell are its vertices unwrapped to the images nearest to its
 first vertex (see `coords`).
 """
@@ -52,18 +52,18 @@ vecs(a) = a isa AbstractMatrix ? SVector{size(a, 1)}.(eachcol(a)) : a
 
 Mesh(x, cells; k...) = mesh(vecs(x), vecs(cells); k...)
 
-# sort the vertices of each (renumbered) cell by the colours `k[u]`; `false` keeps the order, `nothing` colours greedily
+# sort the vertices of each (renumbered) cell by the colors `k[u]`; `false` keeps the order, `nothing` colors greedily
 sorted(c, ::Bool, u) = c
 sorted(c, ::Nothing, u) = sorted(c, greedy(c), :)
 function sorted(c, k, u)
     q = k[u]
-    all(e -> allunique(q[e]), c) || error("`colors` is not a proper vertex colouring: some cell has two vertices of equal colour")
+    all(e -> allunique(q[e]), c) || error("`colors` is not a proper vertex coloring: some cell has two vertices of equal color")
     [e[sortperm(q[e])] for e in c]
 end
 
-# Greedy vertex colouring: the smallest colour not used by a vertex sharing a cell. Q[v]: the slots i = N(e - 1) + l (cell
+# Greedy vertex coloring: the smallest color not used by a vertex sharing a cell. Q[v]: the slots i = N(e - 1) + l (cell
 # e, local vertex l) of vertex v, from the stable sort O of the slots by vertex (2–3× faster than collecting the
-# neighbours of every vertex in a vector of its own).
+# neighbors of every vertex in a vector of its own).
 function greedy(c)
     S, N = reduce(vcat, c), length(c[1])
     O = sortperm(S)
@@ -80,8 +80,8 @@ end
 
 Constructor behind [`Mesh`](@ref), which also takes the refinement state per cell: the bisection generation `gen` and
 the bisection path bits `path` (see [`coarsen`](@ref)), and the period lattice `period` of a periodic mesh. With `colors = false`
-the vertex order within each cell is kept (no colour sort); refinement builds its meshes that way. Otherwise the
-cells are sorted by the given colouring (indexed by input vertex) or, for `colors = nothing`, by a greedy colouring
+the vertex order within each cell is kept (no color sort); refinement builds its meshes that way. Otherwise the
+cells are sorted by the given coloring (indexed by input vertex) or, for `colors = nothing`, by a greedy coloring
 computed after the renumbering.
 """
 function mesh(x::AbstractVector{SVector{D,T}}, c::AbstractVector{<:SVector{N}}; ctag = zeros(length(c)), facettags = (), cnames = Dict(), fnames = Dict(),
@@ -128,20 +128,20 @@ function mesh(x::AbstractVector{SVector{D,T}}, c::AbstractVector{<:SVector{N}}; 
         end
         ft[g > 0 ? g : error("tagged facet $v is not a facet of the mesh")] = t
     end
-    Mesh{D,N,float(T),typeof(period)}(x[u], cs, ctag[p], fc, fl, ft, cnames, fnames, colour(cs, eachindex(cs)),
-                                      vcat((colour(cs, findall(f -> (f[2] > 0) == b, fc), fc) for b in 0:1)...), gen[p], path[p], period)
+    Mesh{D,N,float(T),typeof(period)}(x[u], cs, ctag[p], fc, fl, ft, cnames, fnames, color(cs, eachindex(cs)),
+                                      vcat((color(cs, findall(f -> (f[2] > 0) == b, fc), fc) for b in 0:1)...), gen[p], path[p], period)
 end
 
-# Greedy block colouring of the items `is`: a colour is a list of blocks of 64 consecutive items (consecutive in the Morton
-# order, so spatially compact), and blocks of one colour share no vertex of the cells `cs[L[i]]` of their items `i`
+# Greedy block coloring of the items `is`: a color is a list of blocks of 64 consecutive items (consecutive in the Morton
+# order, so spatially compact), and blocks of one color share no vertex of the cells `cs[L[i]]` of their items `i`
 # (cells: L = is, an integer iterates as itself; facets: L = fc, 0 on the boundary). Threads process whole blocks, which
-# keeps the gather and scatter of neighbouring items in cache. Each block goes into the least-used admissible colour (the
-# first on ties), which balances the colour sizes; a new colour opens only if none is admissible. The vertices of each
-# block (W) are found first (threaded, with one marker array s per chunk of blocks); then, per vertex, the colours of its
-# blocks so far are kept as linked lists (head H, entries Y with next Z), and the colours that the vertices of block t
+# keeps the gather and scatter of neighboring items in cache. Each block goes into the least-used admissible color (the
+# first on ties), which balances the color sizes; a new color opens only if none is admissible. The vertices of each
+# block (W) are found first (threaded, with one marker array s per chunk of blocks); then, per vertex, the colors of its
+# blocks so far are kept as linked lists (head H, entries Y with next Z), and the colors that the vertices of block t
 # exclude are marked with t in f. 64 was the best block size on 3D meshes of 162k–547k cells at 2–16 threads (larger
 # blocks balance the load worse on smaller meshes).
-function colour(cs, is, L = is)
+function color(cs, is, L = is)
     n = maximum(maximum, cs)
     C, H, f, Y, Z, P = Vector{Vector{Int32}}[], zeros(Int32, n), Int[], Int32[], Int32[], collect(Iterators.partition(is, 64))
     W = reduce(vcat, OhMyThreads.tmap(Vector{Vector{Int32}}, collect(OhMyThreads.chunks(eachindex(P); n = Threads.nthreads()))) do B
@@ -188,7 +188,7 @@ coords(m, c, z...) = unwrap(m.period, m.x[m.cells[c]], z...)
 # Periodic geometry, with the period lattice P = (; A, B, o) of a periodic mesh (see `Mesh`), or `nothing` (then every
 # point is its own only image):
 # - image(P, y, z): the image y - A k of the point y nearest to z, k = round(B (y - z)) the integer vector nearest to the
-#   lattice coordinates of y - z. By default z is the centre o of the fundamental domain: image(P, y) wraps y into it.
+#   lattice coordinates of y - z. By default z is the center o of the fundamental domain: image(P, y) wraps y into it.
 # - unwrap(P, xs, z): the points xs (the vertices of a cell or facet) as their images nearest to z, by default to xs[1].
 # - centroid(P, xs): the centroid of the points xs unwrapped, wrapped into the fundamental domain.
 # - images(P, y): the 3ᵏ points y + A s, s ∈ {-1, 0, 1}ᵏ (k periods), which `evaluate` searches for a wrapped point.
@@ -246,15 +246,15 @@ number of ranges `d`: each box is the Kuhn (Freudenthal) triangulation mirrored 
 intervals in direction `k`, e.g. `cubemesh(8, 8)`. Boundary facets are tagged `"x1-"`, `"x1+"`, `"x2-"`, … (tags 1, 2,
 3, …), where `-` is the face of smallest coordinate.
 
-Refinement is initialised with the parity colouring: the colour of a vertex is the number of its odd (0-based) grid
-indices, `d+1` colours that increase by one along the Kuhn path of every cell. Bisection therefore cuts the longest edge
-first, and uniform refinement reproduces Kuhn simplices only (one similarity class): `d` steps of marking all cells
-halve every edge.
+Refinement is initialized with the parity coloring: the color of a vertex is the number of its odd (0-based) grid
+indices, `d+1` colors that increase by one along the Kuhn path of every cell. Bisection therefore always cuts a
+longest edge, and uniform refinement gives one similarity class per step, `d` classes in all: `d` steps of marking all
+cells halve every edge and give Kuhn simplices again.
 
 `periodic` lists the directions `k` in which the mesh is periodic, e.g. `cubemesh(16, 16; periodic = (1, 2))` for a
 torus: [`periodic`](@ref) identifies the faces `"xk-"` and `"xk+"`, which become interior facets tagged `"xk-"`. Every
-periodic direction needs at least 3 intervals (cells must span less than half a period). The parity colouring is kept if
-every periodic direction has an even number of intervals; otherwise the mesh is coloured greedily (with worse shapes
+periodic direction needs at least 3 intervals (cells must span less than half a period). The parity coloring is kept if
+every periodic direction has an even number of intervals; otherwise the mesh is colored greedily (with worse shapes
 under refinement).
 """
 function cubemesh(r::Vararg{AbstractVector,d}; periodic = ()) where {d}
@@ -269,7 +269,7 @@ function cubemesh(r::Vararg{AbstractVector,d}; periodic = ()) where {d}
     for k in 1:d, s in 1:2
         m.ftag[selectfacets(m, x -> x[k] ≈ extrema(r[k])[s]; boundary = true)] .= m.fnames["x$k$("-+"[s])"] = 2k - 2 + s
     end
-    # identify the faces "xk-" and "xk+" (tags 2k - 1 and 2k); the parity colouring is periodic for an even number of
+    # identify the faces "xk-" and "xk+" (tags 2k - 1 and 2k); the parity coloring is periodic for an even number of
     # intervals, and then the vertex order of the cells is kept
     isempty(periodic) ? m : MicroFE.periodic(m, (2k - 1 => 2k for k in periodic)...; colors = all(k -> isodd(n[k]), periodic) ? false : nothing)
 end
@@ -302,14 +302,14 @@ unwrapped cells. `Boundary` selects the remaining boundary only.
 
 `mesh` must be fine enough: every cell must span less than half a period along each period vector, so at least 3 cells
 are needed across every period; otherwise an error is raised. The result is a new mesh for refinement purposes (as from
-[`Mesh`](@ref); make a mesh periodic before refining it): the bisection order is initialised by `colors` as in `Mesh`
+[`Mesh`](@ref); make a mesh periodic before refining it): the bisection order is initialized by `colors` as in `Mesh`
 (default greedy; `false` keeps the vertex order of the cells, which must then be consistent on identified vertices).
 Vertices and cells are renumbered.
 """
 function periodic(m::Mesh, ps::Pair...; colors = nothing)
     x = m.x
     ft = copy(m.ftag)
-    # union-find over the vertices: r[i] links vertex i towards the representative g(i) of its class
+    # union-find over the vertices: r[i] links vertex i toward the representative g(i) of its class
     r = Int32.(eachindex(x))
     function g(i)
         while r[i] != i
@@ -338,7 +338,7 @@ function periodic(m::Mesh, ps::Pair...; colors = nothing)
         t, mid(x[U]) + t / 2
     end
     # 3. The period lattice: the translations t as the columns of A, the lattice coordinates B = A⁺ (B * x: x in periods),
-    #    and the centre o of the fundamental domain, whose k-th lattice coordinate is that of the midpoint of pair k (the
+    #    and the center o of the fundamental domain, whose k-th lattice coordinate is that of the midpoint of pair k (the
     #    centroid of both sides).
     A = reduce(hcat, first.(tc))
     B = pinv(A)
@@ -377,7 +377,7 @@ function marks(m, s)
     k
 end
 
-# per cell e and local vertex i: the neighbour across, and the tag of, the facet opposite i
+# per cell e and local vertex i: the neighbor across, and the tag of, the facet opposite i
 function nbft(m)
     nb = zero.(m.cells)
     ft = copy(nb)
@@ -407,11 +407,11 @@ end
 Mesh of the boundary facets of `mesh` selected by `sel` (as for [`Boundary`](@ref): a facet tag number or name, a
 predicate on facet midpoints, or a vector of these; `nothing` for the whole boundary): a mesh of topological dimension
 `d - 1` in the same space `ℝ^D`. The facet tags become its cell tags, and the facet tag names its cell tag names. It has
-no facet tags. It is a new mesh for refinement purposes (initialised by the [`Mesh`](@ref) constructor), not a piece of
+no facet tags. It is a new mesh for refinement purposes (initialized by the [`Mesh`](@ref) constructor), not a piece of
 a refinement of `mesh`.
 
 The vertex coordinates `x` of a mesh may be changed in place, e.g. `s = boundarymesh(cubemesh(…)); s.x .= normalize.(s.x)`
-projects the boundary of a cube centred at the origin onto the unit sphere. The boundary of a [`periodic`](@ref) mesh is
+projects the boundary of a cube centerd at the origin onto the unit sphere. The boundary of a [`periodic`](@ref) mesh is
 periodic where the mesh is (e.g. the walls of a channel periodic along it).
 """
 function boundarymesh(m::Mesh, s = nothing)

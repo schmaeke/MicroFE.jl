@@ -1,6 +1,6 @@
 # Unsteady incompressible Navier–Stokes: the DFG benchmark "flow around a cylinder", test case 2D-3, with adaptive
 # refinement and coarsening of the mesh while the vortex street develops. Equal-order P1–P1 elements with SUPG/PSPG
-# stabilisation, BDF2 in time, and Newton's method with exact Jacobians from `linearize` in every time step.
+# stabilization, BDF2 in time, and Newton's method with exact Jacobians from `linearize` in every time step.
 #
 #     julia --project=examples examples/cylinder.jl
 #
@@ -25,11 +25,11 @@ Sys.which("gmsh") === nothing && error("this example needs the `gmsh` executable
 const ν, Δt, T = 1e-3, 0.01, 8.0
 profile(x, t) = SA[6 * x[2] * (0.41 - x[2]) / 0.41^2 * sin(π * t / 8), 0.0]
 
-# Stabilisation parameter from the local velocity u, the cell size h, the time step and the viscosity
+# Stabilization parameter from the local velocity u, the cell size h, the time step and the viscosity
 τ(u, h) = 1 / sqrt((2 / Δt)^2 + 4 * (u ⋅ u) / h^2 + (4ν / h^2)^2)
 
-# Residual of the stabilised weak form at the new time step, with the velocities u₁ and u₂ of the last two steps
-# (BDF2: ∂u/∂t ≈ (3u - 4u₁ + u₂) / 2Δt), tested with (v, q, μ), with the stabilisation of examples/navier_stokes.jl. It is
+# Residual of the stabilized weak form at the new time step, with the velocities u₁ and u₂ of the last two steps
+# (BDF2: ∂u/∂t ≈ (3u - 4u₁ + u₂) / 2Δt), tested with (v, q, μ), with the stabilization of examples/navier_stokes.jl. It is
 # integrated with `degree = 2`, exact for the Galerkin terms (the default, the sum of the argument degrees, would be 4):
 #   Galerkin:   ∂u/∂t ⋅ v + ν ∇u : ∇v + (∇u u) ⋅ v - p div v - q div u
 #   SUPG/PSPG:  the strong momentum residual (∂u/∂t + ∇u u + ∇p, as Δu = 0 for P1) times τ (∇v u - ∇q)

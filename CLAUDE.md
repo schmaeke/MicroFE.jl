@@ -9,7 +9,7 @@ MicroFE.jl is a code-golf finite element library (P0/P1/R on simplices of any di
   construction), "Periodic meshes" (`periodic`, `coords`, anything gathering cell coordinates), "Other internals"
   (`evaluate`, `io.jl`).
 - **For planning:** "Roadmap".
-- User-facing behaviour is in the docstrings of `src/`; the examples in `examples/` show typical use.
+- User-facing behavior is in the docstrings of `src/`; the examples in `examples/` show typical use.
 
 ## Rules for agents
 

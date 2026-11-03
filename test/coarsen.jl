@@ -34,7 +34,7 @@ function ctagged(r...)
     m.ctag .= [1 + (cmid(coords(m, c))[1] > 0.5) for c in eachindex(m.cells)]
     m
 end
-# star split: every cell into N cells around its centroid (not colourable with d+1 colours)
+# star split: every cell into N cells around its centroid (not colorable with d+1 colors)
 cstar(m) = (nv = length(m.x); Mesh([m.x; [cmid(coords(m, c)) for c in eachindex(m.cells)]], [setindex(c, nv + e, i) for (e, c) in enumerate(m.cells) for i in eachindex(c)];
             facettags = [facetverts(m, f) => m.ftag[f] for f in eachindex(m.fcell) if m.ftag[f] > 0], cnames = m.cnames, fnames = m.fnames))
 # the cells of the coarse mesh c containing the cells of a finer mesh m (refined from c by some bisections), by centroid

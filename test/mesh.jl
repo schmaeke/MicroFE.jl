@@ -7,8 +7,8 @@ faces(m, k) = unique(sort(c[findall(i -> isodd(b >> (i - 1)), eachindex(c))]) fo
 mid(xs) = sum(xs) / length(xs)
 vol(xs) = (J = reduce(hcat, xs[2:end] .- Ref(xs[1])); sqrt(abs(det(J' * J))) / factorial(length(xs) - 1))
 
-# colours (lists of blocks of items) partition the items, and blocks of one colour share no vertex
-function validcolouring(cols, items, verts)
+# colors (lists of blocks of items) partition the items, and blocks of one color share no vertex
+function validcoloring(cols, items, verts)
     sort!(reduce(vcat, reduce(vcat, cols))) == sort(items) || return false
     all(allunique(v for b in col for v in unique(v for i in b for v in verts(i))) for col in cols)
 end
@@ -44,13 +44,13 @@ end
         @test length(fs) == factorial(d - 1) * prod(n) ÷ n[k]
         @test all(f -> all(v -> m.x[v][k] == x, facetverts(m, f)), fs)
     end
-    # colourings
-    @test validcolouring(m.ccolors, eachindex(m.cells), c -> m.cells[c])
-    @test validcolouring(m.fcolors, eachindex(m.fcell), f -> (v for c in m.fcell[f] if c > 0 for v in m.cells[c]))
+    # colorings
+    @test validcoloring(m.ccolors, eachindex(m.cells), c -> m.cells[c])
+    @test validcoloring(m.fcolors, eachindex(m.fcell), f -> (v for c in m.fcell[f] if c > 0 for v in m.cells[c]))
 end
 
 @testset "Mesh constructor" begin
-    # unit square from 4 triangles around the centre, given in scrambled order with an unused vertex
+    # unit square from 4 triangles around the center, given in scrambled order with an unused vertex
     x = [SA[1.0, 0], SA[7.0, 7], SA[0.0, 0], SA[0.5, 0.5], SA[1.0, 1], SA[0.0, 1]]
     cells = [SA[3, 1, 4], SA[1, 5, 4], SA[5, 6, 4], SA[6, 3, 4]]
     m = @inferred Mesh(x, cells; ctag = [1, 2, 3, 4], facettags = [(3, 1) => 7, SA[4, 6] => 8], fnames = Dict("bottom" => 7))
@@ -152,20 +152,20 @@ end
     @test sum(c -> vol(coords(boundarymesh(L), c)), eachindex(boundarymesh(L).cells)) ≈ 4
 end
 
-@testset "colour counts, 3D" begin
+@testset "color counts, 3D" begin
     m = cubemesh(0:0.1:1, 0:0.1:1, 0:0.1:1)
     @test length(m.ccolors) <= 20
     @test length(m.fcolors) <= 40
     # blocks of 64 consecutive items, the last of each pass shorter
     @test all(b -> length(b) == 64, sort(reduce(vcat, m.ccolors); by = first)[1:end-1])
-    # balanced: blocks per colour differ by at most one on a larger mesh. The greedy balance depends on the Morton order
+    # balanced: blocks per color differ by at most one on a larger mesh. The greedy balance depends on the Morton order
     # of the cells, so not every size balances this well (the reflected pattern: 16, 17, 20, 24, 28, 36 of 16…40)
     m = cubemesh(28, 28, 28)
     @test maximum(length, m.ccolors) - minimum(length, m.ccolors) <= 1
 end
 
-@testset "refinement initialisation" begin
-    # parity colouring (number of odd 0-based grid indices) of cubemesh: it goes 0, 1, …, d along every cell, whose
+@testset "refinement initialization" begin
+    # parity coloring (number of odd 0-based grid indices) of cubemesh: it goes 0, 1, …, d along every cell, whose
     # vertices then follow its Kuhn path (one unit step per vertex)
     for d in 1:4
         m = cubemesh(ntuple(_ -> 0:0.5:2, d)...)
@@ -199,7 +199,7 @@ end
     k = MicroFE.greedy(m.cells)
     @test all(c -> all(diff(k[c]) .> 0), m.cells)
     @test all(c -> sort(back(m, c)) in Set(sort.(cells)), eachindex(m.cells))
-    # a proper user colouring is used, an improper one rejected
+    # a proper user coloring is used, an improper one rejected
     kuhn = [count(isodd, round.(Int, p ./ SA[0.25, 0.5, 0.5])) for p in x]
     m = Mesh(x, cells; colors = kuhn)
     @test all(c -> all(diff(kuhn[back(m, c)]) .> 0), eachindex(m.cells))

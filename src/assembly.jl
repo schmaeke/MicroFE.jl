@@ -285,11 +285,11 @@ fs(a) = a isa FEFunction ? a.fields : a
 msh(a) = fields(fs(a))[1].mesh
 vals(t) = ntuple(Val, Val(length(t)))
 
-# selection mask (`nothing`: all items) and item filter of domain d; colours (lists of blocks) of the domain as a view
+# selection mask (`nothing`: all items) and item filter of domain d; colors (lists of blocks) of the domain as a view
 # (boundary first)
 msk(m, d) = d.sel === nothing ? nothing : BitSet(d isa Cells ? selectcells(m, d.sel) : selectfacets(m, d.sel; boundary = d isa Boundary))
 keep(m, d, S, i) = (S === nothing || i in S) && (d isa Cells || (m.fcell[i][2] > 0) == (d isa Interior))
-function colours(m, d)
+function colors(m, d)
     k = count(c -> m.fcell[c[1][1]][2] < 1, m.fcolors)
     d isa Cells ? m.ccolors : view(m.fcolors, d isa Boundary ? (1:k) : (k+1:length(m.fcolors)))
 end
@@ -337,8 +337,8 @@ struct TestTag end
 ≺(::Type{Nothing}, ::Type{TestTag}) = true
 ≺(::Type{TestTag}, ::Type{Nothing}) = false
 
-# sum over the selected items of the domain of mesh m: serially in mesh order, or threaded colour by colour, each task
-# taking a contiguous share of the colour's blocks
+# sum over the selected items of the domain of mesh m: serially in mesh order, or threaded color by color, each task
+# taking a contiguous share of the color's blocks
 function run!(A, b, f::F, args, d, p, m = msh(args[1])) where {F}
     all(a -> all(Y -> Y.mesh === m, fields(fs(a))), args) || error("all arguments of a form must live on the same mesh")
     S, s, I, n = msk(m, d), 0.0, eachindex(d isa Cells ? m.cells : m.fcell), Threads.nthreads()
@@ -351,10 +351,10 @@ function run!(A, b, f::F, args, d, p, m = msh(args[1])) where {F}
         loc!(nothing, Chk(), f, map(a -> a isa FEFunction && a.u isa Some ? FEFunction(a.fields, Chk()) : a, args), item(m, d, i, p))
     n < 2 && return sum(g(nothing), I; init = 0.0)
     # Entries that every item writes to (see loc!) are summed by each task in its own dense windows over the rows r and
-    # columns c of the R fields, and added after the colours.
+    # columns c of the R fields, and added after the colors.
     r, c = rg(bas(args)), rg(filter(a -> a isa FEFunction && a.u isa Some, args))
     W = [(w(r, c), w(r)) for _ in 1:n]
-    for k in colours(m, d)
+    for k in colors(m, d)
         h = OhMyThreads.chunks(k; n)
         s += OhMyThreads.tmapreduce(t -> sum(e -> sum(g(W[t]), e; init = 0.0), h[t]; init = 0.0), +, 1:length(h))
     end
@@ -369,7 +369,7 @@ end
 rg(t) = (:)(extrema([o + i for a in t for (Y, o) in zip(fields(fs(a)), offsets(fs(a))) if Y isa Field{-1} for i in (1, Y.n)]; init = (typemax(Int), 0))...)
 
 # Local form of item `it`, added to A and b. Test functions of R fields write to Q[1] (with R trial functions) and Q[2]
-# instead: these entries are the same for all items, so they race in a parallel colour.
+# instead: these entries are the same for all items, so they race in a parallel color.
 function loc!(A, b, f::F, args, it, Q = (A, b)) where {F}
     Ds = map(a -> nd(fs(a), it[1]), args)
     Gs = map((a, D) -> a isa FEFunction ? ga(something(a.u), D) : D, args, Ds)

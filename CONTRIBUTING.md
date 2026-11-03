@@ -2,7 +2,7 @@
 
 MicroFE.jl is a code-golf finite element library: linear and constant elements on simplices of any dimension, fully
 featured, fast on one thread and on many, and pleasant to use. This file holds the rules, the design decisions and
-invariants that the code relies on, and the roadmap. User-facing behaviour is documented in the docstrings; the
+invariants that the code relies on, and the roadmap. User-facing behavior is documented in the docstrings; the
 user-facing overview is in `README.md`. Coding agents additionally follow `CLAUDE.md`.
 
 ## Scope
@@ -47,7 +47,7 @@ block ranges), hanging nodes, distributed memory.
 - **No BLAS, LAPACK or other multithreaded calls inside parallel regions.** That excludes `Matrix` products, `mul!`
   on heap arrays, `\`, factorizations and sparse operations. They oversubscribe the cores. Element-level linear algebra
   uses StaticArrays (pure Julia) only. Never change the BLAS thread count.
-- Threading uses OhMyThreads over colours. Races are prevented by colouring, never by locks or atomics, unless a
+- Threading uses OhMyThreads over colors. Races are prevented by coloring, never by locks or atomics, unless a
   benchmark justifies it.
 
 ## Acceptance gates
@@ -66,7 +66,7 @@ Every change must meet these before it is merged:
 
 | File | Contents |
 |---|---|
-| `mesh.jl` | `Mesh`, topology, colourings, ordering, `cubemesh`, `periodic`, `submesh`, `boundarymesh`, selectors |
+| `mesh.jl` | `Mesh`, topology, colorings, ordering, `cubemesh`, `periodic`, `submesh`, `boundarymesh`, selectors |
 | `geometry.jl` | `geometry(xs) -> (; G, vol, h)`, `facetgeometry(g, xs, k) -> (; n, vol, h)` |
 | `quadrature.jl` | `rule(Val(N), Val(p)) -> (λs, ws)`, `facetrule(Val(N), p, k)` |
 | `shapes.jl` | evaluated shapes (`shape`, `value`), `Zero`, two-sided `sides`, `∇ div ε curl inside outside jump avg upwind` |
@@ -84,9 +84,9 @@ Every change must meet these before it is merged:
   and facet tags are numbered independently (as in Gmsh) with separate name maps. **A cell's vertex order is the
   refinement state: never reorder it.** `gen` counts bisections per cell, `path` holds bisection bits for `coarsen`,
   `period` is `nothing` or the period lattice.
-- Colourings (`ccolors`, `fcolors`): colour → blocks of 64 consecutive items (in space-filling-curve order, so each
-  block is spatially compact) → items, coloured greedily per block. Two blocks of one colour share no vertex (of their adjacent cells, for facets), so they
-  never write the same global entry. Boundary-facet colours come first. Computed once per mesh.
+- Colorings (`ccolors`, `fcolors`): color → blocks of 64 consecutive items (in space-filling-curve order, so each
+  block is spatially compact) → items, colored greedily per block. Two blocks of one color share no vertex (of their adjacent cells, for facets), so they
+  never write the same global entry. Boundary-facet colors come first. Computed once per mesh.
 - Construction drops unused vertices and renumbers cells (Morton curve through centroids) and vertices (first use),
   carrying tags along; users never rely on input numbering. Facets are matched without hashing: slots (cell, opposite
   vertex) are bucketed by their least vertex with a counting sort. Construction is threaded, and results do not depend
@@ -120,9 +120,9 @@ Every change must meet these before it is merged:
   order by global vertex ids.
 - Scattering into CSC goes through the scatter map of a `Pattern` (built by `sparsity`), otherwise a search in the
   column.
-- Threading: one colour is one parallel region; its blocks are split into one contiguous chunk of whole blocks per
-  thread. Entries that every item writes (`R` test rows, `(R, R)` entries) race under any colouring: on several threads
-  each chunk adds them to its own dense window, allocated once per call, and the windows are added after the colours.
+- Threading: one color is one parallel region; its blocks are split into one contiguous chunk of whole blocks per
+  thread. Entries that every item writes (`R` test rows, `(R, R)` entries) race under any coloring: on several threads
+  each chunk adds them to its own dense window, allocated once per call, and the windows are added after the colors.
 - Known cost: with `R` fields every item evaluates the extra `R` leaf pairs, about +50 % on one thread for P1–P1 Stokes
   and +65 % for a Navier–Stokes `linearize!` (measured before the kernel pass of 2026-10-30); threaded scaling is
   unaffected. `bench/kernel.jl` measures it.
@@ -136,40 +136,45 @@ interior-facet points are mapped from the inside to the outside cell. Facet rule
 
 ### Refinement and coarsening
 
-Maubach bisection (SISC 16, 1995) with the initialisation of Diening, Gehring, Storn (FoCM 26, 2026, "DGS"); page
-numbers refer to DGS.
+Maubach bisection (SISC 16, 1995) with the initialization of Diening, Gehring, Storn (FoCM 26, 2026, "DGS"); page
+numbers are the printed pages of DGS. Sources in detail: `LITERATURE.md`.
 
-- **Initialisation**, once in the `Mesh` constructor: a proper vertex colouring over all cell edges (greedy, Alg. 2,
-  p. 4, unless `colors` is passed), then each cell's vertices sorted by ascending colour, `gen = 0`. This works for every
-  conforming mesh in every dimension; the colouring is not needed afterwards.
-- `cubemesh` uses the reflected Kuhn triangulation (mirrored in every direction of odd box index, Traxler; the "Union
-  Jack" in 2D) with the parity colouring (number of odd 0-based grid indices, `d+1` colours). Colours then increase along
-  every cell's Kuhn path, so uniform refinement stays in one similarity class (DGS Sect. 3.1). With the plain
-  Freudenthal triangulation only one cell in `d+1` follows its Kuhn path (max γ 5.2 instead of 2.41 in 2D, 11.9 instead
-  of 4.4 in 3D).
-- **Bisection** (Alg. 1, p. 3): `γ = d - gen % d`; split `(v₀, v_γ)` at `v′`, children `(v₀,…,v_{γ-1}, v′, v_{γ+1},…,v_d)`
-  and `(v₁,…,v_γ, v′, v_{γ+1},…,v_d)`, both with `gen + 1`.
+- **Initialization**, once in the `Mesh` constructor: a proper vertex coloring over all cell edges (greedy, Alg. 2,
+  p. 1196, unless `colors` is passed), then each cell's vertices sorted by ascending color, `gen = 0`. DGS (Def. 2)
+  puts a vertex of the largest color first; that is the ascending order for cyclically relabeled colors (Remark 3),
+  so its results apply. DGS proves them for every conforming mesh in `ℝ^d`, `d ≥ 2`; the coloring is not needed
+  afterward.
+- `cubemesh` uses the reflected Kuhn triangulation (mirrored in every direction of odd box index, Maubach Sect. 2; the
+  "Union Jack" in 2D) with the parity coloring (number of odd 0-based grid indices, `d+1` colors). Colors then
+  increase along every cell's Kuhn path, so bisection always cuts a longest edge, and uniform refinement gives one
+  similarity class per generation, `d` in all, with Kuhn simplices again after every `d` steps (Maubach Lemmas 4.1–4.3,
+  Stevenson 2008 Thm. 2.1). With the plain Freudenthal triangulation only one cell in `d+1` follows its Kuhn path (max γ
+  5.2 instead of 2.41 in 2D, 11.9 instead of 4.4 in 3D).
+- **Bisection** (Alg. 1, p. 1195): `γ = d - gen % d`; split `(v₀, v_γ)` at `v′`, children
+  `(v₀,…,v_{γ-1}, v′, v_{γ+1},…,v_d)` and `(v₁,…,v_γ, v′, v_{γ+1},…,v_d)`, both with `gen + 1`.
 - **Closure:** bisect the marked cells, then repeatedly every cell containing an edge in the `edge → midpoint`
-  dictionary, until none is left (equivalent to DGS Alg. 3). After the first iteration only cells bisected last time,
-  their children and cells with two vertices at which edges were just split are checked (threaded). Facet tags are
-  inherited through the same dictionary.
+  dictionary, until none is left (Stevenson 2008, Sect. 5; equivalent to DGS Alg. 3). After the first iteration only
+  cells bisected last time, their children and cells with two vertices at which edges were just split are checked
+  (threaded). Facet tags are inherited through the same dictionary.
 - **Path:** bisections with `γ ≤ 2` append the child index to `path` (`32 max(d, 2)` bisections fit); for `γ ≤ 2` the
   parent's vertex order cannot be recovered from the children.
-- **Coarsening:** the sibling of a first child `c` is its neighbour `n` across the facet opposite `c[1]` with equal
+- **Coarsening:** the sibling of a first child `c` is its neighbor `n` across the facet opposite `c[1]` with equal
   `gen`, `deleteat(n, γ) == deleteat(c, 1)`, equal tags and, for `γ ≤ 2`, an even path. A vertex is removed when all
   cells around it are marked, paired and have it as their newest vertex. Refining and then coarsening everything
   returns the initial mesh.
 - **Transfer:** after refinement P1 interpolation, P0/R copy. After coarsening CG P1 keeps vertex values; DG P1 and P0
   take the local L2 projection onto the merged cell (keeps cell integrals, reproduces linear functions); R unchanged.
-- **Guarantees:** termination (Thm 7a), at most `d!·d·2^(d-2)` similarity classes per initial cell (Thm 7b), closure
-  estimate (Thm 8, proven only for `d = D`). The rule is combinatorial, so embedded meshes work too.
+- **Guarantees** (DGS, for `d = D ≥ 2`): termination (Thm 7a), at most `d!·d·2^(d-2)` similarity classes per initial
+  cell (Thm 7b, from Arnold, Mukherjee, Pouly 2000, Thm. 4.5), closure estimate (Thm 8, with a constant that grows with
+  the number of colors). The rule is combinatorial, so it applies unchanged to `d = 1` and to embedded meshes, where
+  these theorems are not proven.
 
 ### Periodic meshes
 
 A periodic mesh is a torus: `periodic(mesh, a => b, …)` identifies the vertices of side `b` with those of side `a`, and
-cells refer to the identified vertex directly. All topology (facets, colourings, dofs, refinement, coarsening, DG
+cells refer to the identified vertex directly. All topology (facets, colorings, dofs, refinement, coarsening, DG
 coupling) is therefore unchanged, and the two sides become ordinary interior facets tagged as side `a`. The mesh
-carries `period = (; A, B, o)` (period vectors, `B = A⁺`, centre of the fundamental domain); the type parameter makes
+carries `period = (; A, B, o)` (period vectors, `B = A⁺`, center of the fundamental domain); the type parameter makes
 non-periodic meshes pay nothing.
 
 - Matching: translation from the side centroids, nearest vertex from a k-d tree within `δ = 1e-6 |t|`, classes merged by
@@ -178,7 +183,7 @@ non-periodic meshes pay nothing.
   returns the vertex images nearest to `z`. New refinement midpoints, selector centroids and P0 dof points are wrapped
   into the fundamental domain; `evaluate` also searches the images of the query point; `writevtk` writes unwrapped
   per-cell points.
-- `cubemesh(…; periodic)` keeps the parity colouring only if every periodic direction has an even number of intervals.
+- `cubemesh(…; periodic)` keeps the parity coloring only if every periodic direction has an even number of intervals.
 
 ### Other internals
 

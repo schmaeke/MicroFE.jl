@@ -1,5 +1,5 @@
 # Conforming local refinement by bisection, coarsening (merging bisection siblings) and field transfer. Design:
-# CONTRIBUTING.md (Maubach bisection, DGS initialisation). The bookkeeping shared with submesh (marks, nbft, state, derived) is in
+# CONTRIBUTING.md (Maubach bisection, DGS initialization). The bookkeeping shared with submesh (marks, nbft, state, derived) is in
 # mesh.jl.
 
 """
@@ -9,8 +9,8 @@ Refine all `marked` cells (a vector of cell indices, a `Bool` vector, or a selec
 or name, a predicate on cell centroids, or a vector of names and predicates; a vector of integers always means cell
 indices) by bisection and close the mesh conformingly, without hanging nodes. Works for any conforming simplicial mesh
 in any dimension, also embedded ones. Cell tags, facet tags (boundary and interior) and tag names are inherited. Marking
-all cells bisects every cell once on meshes initialised with `d+1` vertex colours, such as [`cubemesh`](@ref); there,
-`d` such steps halve all edges (`2^d` children per cell). On other meshes (greedy colouring with more colours, e.g. most
+all cells bisects every cell once on meshes initialized with `d+1` vertex colors, such as [`cubemesh`](@ref); there,
+`d` such steps halve all edges (`2^d` children per cell). On other meshes (greedy coloring with more colors, e.g. most
 Gmsh meshes) the closure bisects further cells, and repeated refinement of all cells overshoots (e.g. about 20 instead of
 8 children per cell after 3 steps on a 3D Gmsh mesh). For uniform refinement of such meshes, mark only the cells with
 fewer bisections than the target `s` (`mesh.gen` counts the bisections of each cell):
@@ -20,7 +20,7 @@ when `s` is a multiple of `d`.
 `map` records the refined mesh and the parent cell of each new cell, for [`transfer`](@ref). [`coarsen`](@ref) undoes
 refinement.
 
-Algorithm: Maubach's bisection rule on the colour-sorted vertex order set up by [`Mesh`](@ref) (Diening, Gehring,
+Algorithm: Maubach's bisection rule on the color-sorted vertex order set up by [`Mesh`](@ref) (Diening, Gehring,
 Storn 2026): a cell `(v₀, …, v_d)` with `g` previous bisections is split at the midpoint of `(v₀, v_γ)`,
 `γ = d - g mod d`. The closure bisects every cell containing an edge split in this call until none is left. Cells can
 be bisected up to `32 max(d, 2)` times (the capacity of the bisection path that [`coarsen`](@ref) needs).
@@ -74,20 +74,20 @@ it, when
   and the facet between them is untagged.
 
 Otherwise the cells around `v′` stay unchanged: a cell is only coarsened if it and all cells sharing the vertex to remove
-are marked. The vertices removed in one call are never neighbours, so one call undoes at most one bisection per cell;
+are marked. The vertices removed in one call are never neighbors, so one call undoes at most one bisection per cell;
 call `coarsen` repeatedly to coarsen further. Cells of the initial mesh are never coarsened. The merged cells get the
 cell tag of their children, their facets the tags of the merged facets, and the tag names are kept.
 
 `map` holds the coarse mesh and, per coarse cell, the cells of `mesh` it consists of (`map.children[e]`: two cells for
 a merged cell, one cell and `0` for an unchanged one), for [`transfer`](@ref).
 
-Algorithm: the sibling of a cell `c` created by a bisection with `γ ≥ 3` is the neighbour `n` across the facet opposite
+Algorithm: the sibling of a cell `c` created by a bisection with `γ ≥ 3` is the neighbor `n` across the facet opposite
 `c[1]` with `n = (c[2], …, c[γ], w, c[γ+1], …)` and the same `gen`; the vertex order produced by bisection makes this
 test unique. For `γ ≤ 2` the order of the parent's first vertices is lost in its children (different initial meshes
 refine to identical meshes), so bisections with `γ ≤ 2` record the child index in the bit path `mesh.path`.
 """
 function coarsen(m::Mesh, marked)
-    # nb[e][i], ft[e][i]: neighbour of cell e across, and tag of, the facet opposite its local vertex i
+    # nb[e][i], ft[e][i]: neighbor of cell e across, and tag of, the facet opposite its local vertex i
     k, (nb, ft), c, G, H = marks(m, marked), nbft(m), m.cells, m.gen, m.path
     # s[e]: the sibling n of e if e is the first child (its parent's first vertex at e[1], the facet to the sibling opposite
     # it), with matching tags; 0 otherwise. Siblings (v₀ … v_{γ-1}, v′, …) and (v₁ … v_γ, v′, …) agree without v₀ and v_γ,

@@ -106,7 +106,7 @@ end
     interpolate!(ch, x -> x[1] + 3x[2])
     @test assemble((u, _) -> jump(u)^2, ch; on = Interior()) ≈ 0 atol = 1e-24
     @test assemble((u, _) -> jump(u)^2, FEFunction(w, rand(w.n)); on = Interior()) > 0
-    # DG couples to neighbours only through interior facets
+    # DG couples to neighbors only through interior facets
     @test nnz(sparsity(w, w; on = (Cells(),))) == 9 * length(m.cells)
     @test nnz(sparsity(w, w)) > nnz(sparsity(w, w; on = (Cells(),)))
     # a pattern without interior couplings is rejected
@@ -157,7 +157,7 @@ end
     u = Field(m, P1, 2)
     el(u, v, _) = 2 * ε(u) ⋅ ε(v) + div(u) * div(v)
     A = @inferred assemble(el, u, u)
-    # serial reference over all cells (the threaded path runs colour by colour)
+    # serial reference over all cells (the threaded path runs color by color)
     R = sparsity(u, u; on = (Cells(),)).matrix
     foreach(i -> loc!(R, nothing, el, vr((u, u)), item(m, Cells(), i, Val(2))), eachindex(m.cells))
     @test A ≈ R rtol = 1e-14
@@ -293,7 +293,7 @@ end
     ab(P) = assemble!(P, ((u, p), (v, q), (; n)) -> (u ⋅ n) * q, X, X; on = Boundary())
     ln(P, r) = linearize!(P, r, ((u, p), (v, q), _) -> (1 + u ⋅ u) * ε(u) ⋅ ε(v) + exp(p) * q, uh, X)
     al = (nallocs(ac, P), nallocs(ai, P), nallocs(ab, P), nallocs(ln, P, r))
-    # threads: task spawning allocates a few KB per colour (interior facets: ~20 colours)
+    # threads: task spawning allocates a few KB per color (interior facets: ~20 colors)
     @test Threads.nthreads() > 1 ? all(<(200_000), al) : all(==(0), al)
 end
 

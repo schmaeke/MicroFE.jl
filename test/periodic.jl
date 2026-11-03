@@ -42,7 +42,7 @@ end
     @test_throws "too coarse" periodic(cubemesh(0:0.1:1, [0, 0.6, 0.8, 1]), "x2-" => "x2+")
     @test_throws "no partner" periodic(cubemesh(4, 4), "x1-" => "x2+")
     @test all(iszero, periodic(refine(cubemesh(4, 4), x -> sum(abs2, x .- 0.5) < 0.01)[1], "x1-" => "x1+").gen)                  # a new initial mesh
-    # an even number of intervals keeps the parity colouring (d + 1 colours: marking all cells bisects each once, and 2d
+    # an even number of intervals keeps the parity coloring (d + 1 colors: marking all cells bisects each once, and 2d
     # steps give Kuhn cells again)
     p = cubemesh(4, 6; periodic = (1, 2))
     for _ in 1:4
@@ -129,7 +129,7 @@ end
 
 @testset "imported meshes: periodic(mesh, a => b)" begin
     # an unstructured channel [0, 1] × [0, 1]: a cubemesh with perturbed vertices (the periodic sides perturbed alike),
-    # scrambled and coloured greedily; periodic in x by predicates on the facet midpoints
+    # scrambled and colored greedily; periodic in x by predicates on the facet midpoints
     h(x) = x .+ 0.03 .* SA[sinpi(4x[2]) * sinpi(x[1]), sinpi(3x[1]) * sinpi(x[2])]
     errs = map((8, 16, 32)) do n
         c = cubemesh(n, n)

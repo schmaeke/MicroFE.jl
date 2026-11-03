@@ -20,7 +20,7 @@ X = Field(mesh, P1; dirichlet = Boundary())
 const T, steps = 0.1, 50
 const τ = T / steps
 
-# the system matrix M/τ + K does not change: factorise its free block once and hand solve! a solver that reuses it
+# the system matrix M/τ + K does not change: factorize its free block once and hand solve! a solver that reuses it
 A = assemble((u, v, _) -> u * v / τ + ∇(u) ⋅ ∇(v), X, X)
 F = lu(A[freedofs(X), freedofs(X)])
 

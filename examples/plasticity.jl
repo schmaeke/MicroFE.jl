@@ -4,10 +4,12 @@
 #
 #     julia --project=examples examples/plasticity.jl
 #
-# The benchmark of Simo & Taylor (1986) and de Souza Neto, Perić & Owen, Computational Methods for Plasticity (2008),
-# Section 9.5.3, as set up in Schmäke, Wege & Ruess (2026): an aluminium plate 20 × 36 mm, 1 mm thick, with a hole of
-# radius 5 mm. One quarter is modelled, with symmetry conditions on the cut edges; its top edge is pulled up to
-# ū = 0.6 mm. The edge reaction (of the whole plate) is compared with the plane stress reference curve of that paper.
+# The perforated plate of Simo & Taylor (1986), with the geometry and material data of de Souza Neto, Perić & Owen,
+# Computational Methods for Plasticity (2008), Section 9.5.3, as set up in Schmäke, Wege & Ruess (2026): an aluminum
+# plate 20 × 36 mm, 1 mm thick, with a hole of radius 5 mm. One quarter is modeled, with symmetry conditions on the cut
+# edges; its top edge is pulled up to ū = 0.6 mm, the range of the rate-independent curve in de Souza Neto et al.,
+# Section 11.7.2, Fig. 11.8 (Section 9.5.3 stops at 0.14 mm). The edge reaction (of the whole plate) is compared with the
+# plane stress reference curve of Schmäke, Wege & Ruess (2026).
 # Needs the `gmsh` executable on the PATH. Output: examples/output/plasticity.vtu with the displacement, the plastic
 # strain and the accumulated plastic strain (as the 4 components of `plastic`).
 using MicroFE, StaticArrays, LinearAlgebra, WriteVTK
@@ -38,7 +40,7 @@ function radialreturn(ε, (xx, yy, xy, ε̄ᵖ))
     κ * tr(εe) * I + s - 2μ * Δ, SA[xx + Δ[1, 1], yy + Δ[2, 2], xy + Δ[1, 2], ε̄ᵖ + √(2 / 3 * (Δ ⋅ Δ))]
 end
 
-# quarter plate [0, 10] × [0, 18] without the hole of radius 5 around the origin, finer towards the hole (lengths in mm)
+# quarter plate [0, 10] × [0, 18] without the hole of radius 5 around the origin, finer toward the hole (lengths in mm)
 geo, msh = joinpath.(mktempdir(), ("plate.geo", "plate.msh"))
 write(geo, """
 Point(1) = {0, 0, 0}; Point(2) = {5, 0, 0, 0.25}; Point(3) = {10, 0, 0, 0.5}; Point(4) = {10, 18, 0, 0.5};

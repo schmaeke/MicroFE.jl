@@ -20,7 +20,7 @@ function rcheck(m, μ)
     @test all(c -> allunique(c), m.cells)
 end
 
-# star split: every cell into N cells around its centroid; neither colourable with d+1 colours nor matching. Tags kept.
+# star split: every cell into N cells around its centroid; neither colorable with d+1 colors nor matching. Tags kept.
 function rstar(m)
     nv = length(m.x)
     Mesh([m.x; [rmid(coords(m, c)) for c in eachindex(m.cells)]], [setindex(c, nv + e, i) for (e, c) in enumerate(m.cells) for i in eachindex(c)];
@@ -57,7 +57,7 @@ end
 @testset "arbitrary initial meshes" begin
     rrun(rstar(cubemesh(0:0.25:1, 0:0.25:1)), 15)
     rrun(rstar(cubemesh(0:0.5:1, 0:0.5:1, 0:0.5:1)), 8)
-    # perturbed unstructured 2D mesh, cells scrambled (greedy colouring)
+    # perturbed unstructured 2D mesh, cells scrambled (greedy coloring)
     m = cubemesh(0:0.2:1, 0:0.25:1)
     x = [all(0 .< p .< 1) ? p + 0.07 * SA[sin(9p[2]), cos(7p[1])] : p for p in m.x]
     rrun(Mesh(x, [c[SA[2, 3, 1]] for c in m.cells][sortperm(prand(length(m.cells), 0))]; facettags = [facetverts(m, f) => m.ftag[f] for f in eachindex(m.fcell) if m.ftag[f] > 0]), 15)

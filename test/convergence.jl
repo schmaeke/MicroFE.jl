@@ -82,7 +82,7 @@ end
     @test r[1] > 1.8 && r[2] > 0.9
 end
 
-# 4. Stokes in 2D, equal-order P1–P1 with PSPG stabilisation. The pressure is fixed at the corner x = 0, or has zero
+# 4. Stokes in 2D, equal-order P1–P1 with PSPG stabilization. The pressure is fixed at the corner x = 0, or has zero
 # mean through a Lagrange multiplier λ ∈ R (the exact pressure has zero mean)
 @testset "Stokes P1–P1, pressure $(pinned ? "pinned" : "of zero mean (R)")" for pinned in (true, false)
     u(x) = SA[sin(π * x[1]) * cos(π * x[2]), -cos(π * x[1]) * sin(π * x[2])]          # divergence-free

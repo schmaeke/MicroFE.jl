@@ -40,7 +40,7 @@ b = assemble((v, (; x)) -> g(x) * v, X; on = Boundary("inlet"), degree = 3)
 uh = solve!(FEFunction(X), A, b)
 
 # the inflow ∫ g = 2/3 leaves through the walls (the outlet is insulated): their flux, from the cellwise constant
-# gradient, is -2/3 up to the discretisation error
+# gradient, is -2/3 up to the discretization error
 println("wall flux ∫ ∂u/∂n: ", round(assemble((w, (; n)) -> ∇(w) ⋅ n, uh; on = Boundary("wall")); digits = 4), " (exact: -2/3)")
 
 # velocity ∇u, cellwise constant: P0 projection = cell integral / cell volume (each component of a P0 test function v

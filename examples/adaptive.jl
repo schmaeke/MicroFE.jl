@@ -40,7 +40,7 @@ for step in 0:25
              level = FEFunction(Q, Float64.(mesh.gen)))
 
     # Dörfler marking: the fewest cells whose indicators sum to half of the total. refine bisects them (and as many
-    # neighbours as conformity needs).
+    # neighbors as conformity needs).
     p = sortperm(η²; rev = true)
     marked = p[1:findfirst(≥(sum(η²) / 2), cumsum(η²[p]))]
     global mesh = first(refine(mesh, marked))
