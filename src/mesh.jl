@@ -49,15 +49,16 @@ function sorted(c, k, u)
     [e[sortperm(q[e])] for e in c]
 end
 
-# greedy vertex colouring: smallest colour not used by a vertex sharing a cell
+# Greedy vertex colouring: the smallest colour not used by a vertex sharing a cell. Q[v]: the slots i = N(e - 1) + l (cell
+# e, local vertex l) of vertex v, from the stable sort O of the slots by vertex (2–3× faster than collecting the
+# neighbours of every vertex in a vector of its own).
 function greedy(c)
-    n = maximum(maximum, c)
-    vc, k = [Int[] for _ in 1:n], zeros(Int, n)
-    for (i, e) in enumerate(c), v in e
-        push!(vc[v], i)
-    end
-    for v in 1:n
-        k[v] = findfirst(∉(k[[w for i in vc[v] for w in c[i]]]), 1:n)
+    S, N = reduce(vcat, c), length(c[1])
+    O = sortperm(S)
+    Q = searchsorted.((S[O],), 1:maximum(S))
+    k = zeros(Int, length(Q))
+    for v in eachindex(Q)
+        k[v] = findfirst(h -> all(i -> h ∉ k[c[fld1(O[i], N)]], Q[v]), eachindex(Q))
     end
     k
 end
@@ -72,50 +73,89 @@ computed after the renumbering.
 """
 function mesh(x::AbstractVector{SVector{D,T}}, c::AbstractVector{<:SVector{N}}; ctag = zeros(length(c)), facettags = (), cnames = Dict(), fnames = Dict(),
               colors = nothing, gen = zeros(length(c))) where {D,T,N}
-    # Morton key of a point in the bounding box of the used vertices, 60 bits in total
+    # Morton key of a point in the bounding box of the used vertices, 60 bits in total (threaded over the cells)
     lo, hi = (reduce((a, b) -> f.(a, b), (x[v] for e in c for v in e)) for f in (min, max))
     key(p) = (q = floor.(Int, (p - lo) ./ (hi - lo .+ 1e-300) * 2^(60 ÷ D)); sum(ntuple(b -> (q[(b - 1) % D + 1] >> ((b - 1) ÷ D) & 1) << (b - 1), Val(60))))
-    p = sortperm([key(sum(x[e]) / N) for e in c])
+    p = sortperm(OhMyThreads.tmap(e -> key(sum(x[e]) / N), Int, c))
     # vertices numbered by first use
     u, nv = Int[], zeros(Int32, length(x))
     for e in c[p], v in e
         nv[v] < 1 && (push!(u, v); nv[v] = length(u))
     end
     cs = sorted([SVector{N,Int32}(nv[e]) for e in c[p]], colors, u)
-    # facets by sorted vertex keys
-    F, fc, fl = sizehint!(Dict{SVector{N - 1,Int32},Int32}(), N * length(c)), SVector{2,Int32}[], SVector{2,Int8}[]
-    for e in eachindex(cs), k in 1:N
-        f = get!(F, sort(deleteat(cs[e], k)), length(F) + 1)
-        f > length(fc) ? (push!(fc, SA[e, 0]); push!(fl, SA[k, 0])) :
-        fc[f][2] > 0 ? error("non-conforming mesh: the facet with vertices $(deleteat(c[p[e]], k)) belongs to more than two cells") :
-        (fc[f] += SA[0, e]; fl[f] += SA[0, k])
+    # Facets: adjacent cells and local indices (fc, fl), numbered in the order of their first slot o = N(e - 1) + k (cell e,
+    # local vertex k opposite). Slots are keyed by the sorted vertices of their facet (K), bucketed by the least vertex with a
+    # counting sort (bucket a: S[b[a+1]+1:b[a+2]], slots ascending) and matched within the buckets (threaded): z[o] is the
+    # first slot with the key of o (0: o itself; -1 if there are two earlier ones, a third cell at a facet, which is an
+    # error); F: slot → facet. No hashing: 3–4× faster than a `Dict` of the keys.
+    K = [sort(deleteat(e, k)) for k in 1:N, e in cs]
+    b, S = zeros(Int, length(u) + 3), zeros(Int32, length(K))
+    z = zero(S)
+    foreach(k -> b[k[1]+3] += 1, K)
+    cumsum!(b, b)
+    foreach(o -> S[b[K[o][1]+2] += 1] = o, eachindex(K))
+    OhMyThreads.tforeach(eachindex(u)) do a
+        r = b[a+1]+1:b[a+2]
+        for i in r, j in first(r):i-1
+            K[S[j]] == K[S[i]] && (z[S[i]] = z[S[i]] == 0 ? S[j] : -1)
+        end
     end
+    (o = findfirst(<(0), z)) === nothing || error("non-conforming mesh: the facet with vertices $(u[K[o]]) belongs to more than two cells")
+    F, fc, fl = zero(z), SVector{2,Int32}[], SVector{2,Int8}[]
+    for (o, y) in pairs(z)
+        e, k = fldmod1(o, N)
+        y < 1 ? (push!(fc, SA[e, 0]); push!(fl, SA[k, 0]); F[o] = length(fc)) : (f = F[o] = F[y]; fc[f] += SA[0, e]; fl[f] += SA[0, k])
+    end
+    # tagged facets, found by their keys in the bucket of their least vertex
     ft = zeros(Int32, length(fc))
     for (v, t) in facettags
-        ft[get(() -> error("tagged facet $v is not a facet of the mesh"), F, sort(SVector{N - 1,Int32}(nv[collect(v)])))] = t
+        k, g = sort(SVector{N - 1,Int32}(nv[collect(v)])), 0
+        for o in view(S, b[k[1]+1]+1:b[k[1]+2])
+            K[o] == k && (g = F[o])
+        end
+        ft[g > 0 ? g : error("tagged facet $v is not a facet of the mesh")] = t
     end
-    Mesh{D,N,float(T)}(x[u], cs, ctag[p], fc, fl, ft, cnames, fnames, colour(eachindex(cs), e -> cs[e], length(u)),
-                       vcat((colour(findall(f -> (f[2] > 0) == b, fc), f -> [v for e in fc[f] if e > 0 for v in cs[e]], length(u)) for b in 0:1)...), gen[p])
+    Mesh{D,N,float(T)}(x[u], cs, ctag[p], fc, fl, ft, cnames, fnames, colour(cs, eachindex(cs)), vcat((colour(cs, findall(f -> (f[2] > 0) == b, fc), fc) for b in 0:1)...), gen[p])
 end
 
-# Greedy block colouring of the items `is`: a colour is a list of blocks of `B` consecutive items (consecutive in the
-# Morton order, so spatially compact), and blocks of one colour share no vertex (item `i` touches the vertices `r(i)`).
-# Threads process whole blocks, which keeps the gather and scatter of neighbouring items in cache. Each block goes into
-# the least-used admissible colour, which balances the colour sizes; a new colour opens only if none is admissible.
-# Per vertex the colours of its blocks so far (`u`), and per block the admissible colours (`k`). B = 64 was the best
-# block size on 3D meshes of 162k–547k cells at 2–16 threads (larger blocks balance the load worse on smaller meshes).
-function colour(is, r, n, B = 64)
-    C, u, k = Vector{Vector{Int32}}[], [Int32[] for _ in 1:n], Bool[]
-    for b in Iterators.partition(is, B)
-        w = unique(v for i in b for v in r(i))
-        fill!(k, true)
-        foreach(v -> k[u[v]] .= false, w)
-        c = 0
-        for j in eachindex(C)
-            k[j] && (c < 1 || length(C[j]) < length(C[c])) && (c = j)
+# Greedy block colouring of the items `is`: a colour is a list of blocks of 64 consecutive items (consecutive in the Morton
+# order, so spatially compact), and blocks of one colour share no vertex of the cells `cs[L[i]]` of their items `i`
+# (cells: L = is, an integer iterates as itself; facets: L = fc, 0 on the boundary). Threads process whole blocks, which
+# keeps the gather and scatter of neighbouring items in cache. Each block goes into the least-used admissible colour (the
+# first on ties), which balances the colour sizes; a new colour opens only if none is admissible. The vertices of each
+# block (W) are found first (threaded, with one marker array s per chunk of blocks); then, per vertex, the colours of its
+# blocks so far are kept as linked lists (head H, entries Y with next Z), and the colours that the vertices of block t
+# exclude are marked with t in f. 64 was the best block size on 3D meshes of 162k–547k cells at 2–16 threads (larger
+# blocks balance the load worse on smaller meshes).
+function colour(cs, is, L = is)
+    n = maximum(maximum, cs)
+    C, H, f, Y, Z, P = Vector{Vector{Int32}}[], zeros(Int32, n), Int[], Int32[], Int32[], collect(Iterators.partition(is, 64))
+    W = reduce(vcat, OhMyThreads.tmap(Vector{Vector{Int32}}, collect(OhMyThreads.chunks(eachindex(P); n = Threads.nthreads()))) do B
+        s = zeros(Int, n)
+        map(B) do t
+            w = Int32[]
+            for i in P[t], e in L[i]
+                e > 0 && for v in cs[e]
+                    s[v] == t || (s[v] = t; push!(w, v))
+                end
+            end
+            w
         end
-        c > 0 || (push!(C, []); push!(k, true); c = length(C))
-        push!(C[c], b), foreach(v -> push!(u[v], c), w)
+    end; init = Vector{Int32}[])
+    for (t, w) in pairs(W)
+        for v in w
+            y = H[v]
+            while y > 0
+                f[Y[y]], y = t, Z[y]
+            end
+        end
+        k = filter(i -> f[i] < t, eachindex(C))
+        j = isempty(k) ? (push!(C, []); push!(f, 0); length(C)) : argmin(i -> length(C[i]), k)
+        push!(C[j], P[t])
+        for v in w
+            push!(Y, j), push!(Z, H[v])
+            H[v] = length(Y)
+        end
     end
     C
 end

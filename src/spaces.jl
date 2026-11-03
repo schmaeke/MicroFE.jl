@@ -62,8 +62,10 @@ function field(m::Mesh{D,N}, ::P{K}, ::Val{C}, ::Val{G}, s) where {D,N,K,C,G}
     K < 0 && (G || s !== nothing) && throw(ArgumentError("a global constant field (R) takes neither `dirichlet` nor `dg = true`"))
     G && s !== nothing && throw(ArgumentError("strong Dirichlet conditions need a continuous field; impose them weakly (as a boundary form) on DG fields"))
     L = K < 1 ? C : N * C
-    # DG: a block per cell; R: the same block on every cell; CG P1: a block per vertex
-    ds = [G || K < 0 ? L * G * (e - 1) .+ SVector{L}(1:L) : vec(SVector{C}(1:C) .+ C * c' .- C) for (e, c) in enumerate(m.cells)]
+    # DG: a block per cell; R: the same block on every cell; CG P1: a block per vertex (l outside the comprehension: its
+    # closure captures L as a plain Int, so SVector{L} in it was type-unstable and allocated per cell)
+    l = SVector{L}(1:L)
+    ds = [G || K < 0 ? L * G * (e - 1) .+ l : vec(SVector{C}(1:C) .+ C * c' .- C) for (e, c) in enumerate(m.cells)]
     X = Field{K,C,G,L,typeof(m),typeof(s)}(m, ds, maximum(maximum, ds), Int32[], s)
     append!(X.fixed, unique!(sort!(fix(X, s))))
     X

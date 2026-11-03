@@ -162,11 +162,12 @@ function sparsity(trial, test; on = (Cells(), Interior(), Boundary()))
     A = pat(trial, test, on, Is)
     # the map of each kind: for each item, the position in its column of every (trial, test) pair of first components,
     # found by walking the column along the sorted test dofs; in long columns (such as the dense ones of R fields) by binary
-    # search between the bounds that the distinct sorted rows 1:size(A, 1) imply (one position in a full column)
+    # search between the bounds that the distinct sorted rows 1:size(A, 1) imply (one position in a full column); threaded
+    # over the items
     Pattern(A, (trial, test), map(Is, kinds) do I, d
         R, k, a = zeros(Int32, count(>(0), I) * n(trial, d) * n(test, d)), A.colptr, A.rowval
-        for i in eachindex(I)
-            I[i] < 1 && continue
+        OhMyThreads.tforeach(eachindex(I)) do i
+            I[i] < 1 && return
             r = fb(test, cl(m, d, i))
             P = sortperm(r)
             for (u, j) in pairs(fb(trial, cl(m, d, i)))
@@ -205,32 +206,37 @@ fd(::Field{K,C,G,L}, t) where {K,C,G,L} = t[SVector{L ÷ C}(1:C:L)]
 
 # Plain union pattern of trial (columns) and test (rows) on the domains `on`: the items as cell pairs (second 0 for one
 # cell); for each trial basis function (first component), the items containing it, counted at p[j+2], then filled from
-# p[j+1]; its column holds their test dofs, marked once in `w` and sorted, and is repeated for its other components.
+# p[j+1]; its column holds their test dofs, marked once in `w` and sorted, and is repeated for its other components. The
+# columns are built in chunks of consecutive columns (threaded, one marker `w` per chunk; l: column lengths), then joined.
 function pat(trial, test, on, Is = items(msh(test), on))
     m, nc = msh(test), ndofs(trial)
     E = reduce(vcat, map((I, d) -> [SVector{2,Int32}(d isa Cells ? (i, 0) : m.fcell[i]) for i in eachindex(I) if I[i] > 0], Is, kinds))
-    p, w, R, k = zeros(Int, nc + 2), zeros(Int, ndofs(test)), Int32[], ones(Int, nc + 1)
+    p, l = zeros(Int, nc + 2), zeros(Int, nc)
     g(f) = for (t, e) in pairs(E), c in e
         c > 0 && foreach(j -> f(j, t), fb(trial, (c,)))
     end
     g((j, _) -> p[j+2] += 1)
     T = Vector{Int32}(undef, cumsum!(p, p)[end])
     g((j, t) -> T[p[j+1] += 1] = t)
-    foreach(fields(trial), offsets(trial)) do Y, o
-        for j in o+1:comps(Y):o+Y.n
-            for t in view(T, p[j]+1:p[j+1]), c in E[t]
-                c > 0 && for q in dl(test, (c,))
-                    w[q] == j || (w[q] = j; push!(R, q))
+    R = mapreduce(vcat, fields(trial), offsets(trial)) do Y, o
+        C = comps(Y)
+        reduce(vcat, OhMyThreads.tmap(Vector{Int32}, collect(OhMyThreads.chunks(o+1:C:o+Y.n; n = Threads.nthreads()))) do js
+            w, r = zeros(Int, ndofs(test)), Int32[]
+            for j in js
+                a = length(r)
+                for t in view(T, p[j]+1:p[j+1]), c in E[t]
+                    c > 0 && for q in dl(test, (c,))
+                        w[q] == j || (w[q] = j; push!(r, q))
+                    end
                 end
+                sort!(view(r, a+1:length(r)))
+                l[j:j+C-1] .= length(r) - a
+                foreach(_ -> append!(r, view(r, a+1:a+l[j])), 2:C)
             end
-            sort!(view(R, k[j]:length(R)))
-            for i in j:j+comps(Y)-1
-                i > j && foreach(q -> push!(R, R[q]), k[j]:k[j+1]-1)
-                k[i+1] = length(R) + 1
-            end
-        end
+            r
+        end; init = Int32[])
     end
-    SparseMatrixCSC(ndofs(test), nc, k, Int.(R), zeros(length(R)))
+    SparseMatrixCSC(ndofs(test), nc, cumsum([1; l]), Int.(R), zeros(length(R)))
 end
 
 """

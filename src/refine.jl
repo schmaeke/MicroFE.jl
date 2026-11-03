@@ -29,19 +29,29 @@ function refine(m::Mesh{D,N}, marked) where {D,N}
     for (t, e, i) in zip(m.ftag, m.fcell, m.floc)
         ft[e[1]] = setindex(ft[e[1]], t, i[1])
     end
+    # s[v]: the number of cells before the last iteration that split an edge at vertex v
+    s = zeros(Int, length(x))
     while any(k)
+        l = length(c)
         for e in findall(k)
-            γ, v, s = N - 1 - g[e] % (N - 1), c[e], ft[e]
+            γ, v, f = N - 1 - g[e] % (N - 1), c[e], ft[e]
             b = v[SA[1, γ + 1]]
-            j = get!(() -> length(push!(x, mid(x[b]))), M, minmax(b...))
+            j = get!(() -> (push!(s, 0); length(push!(x, mid(x[b])))), M, minmax(b...))
+            s[b] .= l
             # children (v₀…v_{γ-1}, v′, v_{γ+1}…) and (v₁…v_γ, v′, v_{γ+1}…); the facet between them is untagged
-            c[e], ft[e], g[e] = setindex(v, j, γ + 1), setindex(s, 0, 1), g[e] + 1
-            push!.((c, ft, g, a), (deleteat(insert(v, γ + 2, j), 1), setindex(deleteat(insert(s, γ + 2, s[1]), 1), 0, γ), g[e], a[e]))
+            c[e], ft[e], g[e] = setindex(v, j, γ + 1), setindex(f, 0, 1), g[e] + 1
+            push!.((c, ft, g, a), (deleteat(insert(v, γ + 2, j), 1), setindex(deleteat(insert(f, γ + 2, f[1]), 1), 0, γ), g[e], a[e]))
         end
-        k = [any(haskey(M, (i, j)) for i in v for j in v) for v in c]
+        # the cells with a split edge: only cells bisected in this iteration (or new) and cells with two vertices at which it
+        # split edges can have one (the others had none before, and their edges are unchanged); threaded
+        o = k
+        k = OhMyThreads.tmap(Bool, eachindex(c)) do e
+            v = c[e]
+            (e > l || o[e] || count(u -> s[u] == l, v) > 1) && any(haskey(M, minmax(v[i], v[j])) for i in 1:N for j in i+1:N)
+        end
     end
     # parents passed as cell tags follow the renumbering
-    r = mesh(x, c; colors = false, gen = g, ctag = a, facettags = [deleteat(v, i) => s[i] for (v, s) in zip(c, ft) for i in 1:N if s[i] > 0],
+    r = mesh(x, c; colors = false, gen = g, ctag = a, facettags = [deleteat(v, i) => t[i] for (v, t) in zip(c, ft) for i in 1:N if t[i] > 0],
              cnames = copy(m.cnames), fnames = copy(m.fnames))
     p = copy(r.ctag)
     r.ctag .= m.ctag[p]
