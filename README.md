@@ -1,5 +1,10 @@
 # MicroFE.jl
 
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/banner-dark.png">
+  <img alt="Density of the double Mach reflection at t = 0.2, fading into the adaptively bisected mesh that follows the shocks" src="docs/banner-light.png">
+</picture>
+
 Compact finite elements on simplices of any dimension in Julia, fast on one thread and on many.
 
 - `P0`, `P1` (continuous or discontinuous per field) and global constants `R`, with any number of components and
