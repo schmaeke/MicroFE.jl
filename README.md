@@ -30,12 +30,19 @@ Poisson's equation `-Δu = 1` on the unit square with zero boundary values:
 ```julia
 using MicroFE, LinearAlgebra, StaticArrays
 
-mesh = cubemesh(32, 32)                          # Kuhn triangulation, boundaries tagged "x1-", "x1+", "x2-", "x2+"
-X = Field(mesh, P1; dirichlet = Boundary())      # continuous P1, all boundary dofs fixed
-A = assemble((u, v, _) -> ∇(u) ⋅ ∇(v), X, X)     # trial, test, point record (x, h, cell, tag)
+# Kuhn triangulation, boundaries tagged "x1-", "x1+", "x2-", "x2+"
+mesh = cubemesh(32, 32)
+
+# Continuous P1, all boundary dofs fixed
+X = Field(mesh, P1; dirichlet = Boundary())
+
+# Forms take trial, test and a point record (x, h, cell, tag)
+A = assemble((u, v, _) -> ∇(u) ⋅ ∇(v), X, X)
 b = assemble((v, _) -> v, X)
+
+# Solve and evaluate at the center (≈ 0.0737)
 uh = solve!(FEFunction(X), A, b)
-uh(SVector(0.5, 0.5))                            # ≈ 0.0737
+uh(SVector(0.5, 0.5))
 ```
 
 Multi-field forms take tuples of fields, `assemble(X, X) do (u, p), (v, q), _; … end` with `X = (u, p)`; interior
