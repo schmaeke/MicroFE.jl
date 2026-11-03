@@ -3,8 +3,8 @@ uuid = "ac313e08-3994-4592-930b-306e32ba4cf8"
 version = "0.1.0"
 
 [deps]
+FastGaussQuadrature = "442a2c76-b920-505d-bb47-c5924d526838"
 ForwardDiff = "f6369f11-7733-5829-9624-2563aa707210"
-GrundmannMoeller = "36aa67b7-9d79-4e90-bbc0-05abd90a007e"
 LinearAlgebra = "37e2e46d-f89d-539d-b4ee-838fcccc9c8e"
 OhMyThreads = "67456a42-1dca-4109-a031-0a68de7e3ad5"
 SparseArrays = "2f01184e-e22b-5df5-ae63-d93ebab69eaf"
@@ -17,8 +17,8 @@ WriteVTK = "64499a7a-5c06-52f2-abe2-ccb03c286192"
 MicroFEWriteVTKExt = "WriteVTK"
 
 [compat]
+FastGaussQuadrature = "1"
 ForwardDiff = "1"
-GrundmannMoeller = "0.1"
 LinearAlgebra = "1"
 OhMyThreads = "0.8"
 SparseArrays = "1"

@@ -8,7 +8,7 @@ See `DESIGN.md` for the architecture.
 module MicroFE
 
 using LinearAlgebra, SparseArrays, StaticArrays
-import ForwardDiff, GrundmannMoeller, OhMyThreads
+import FastGaussQuadrature, ForwardDiff, OhMyThreads
 
 export Mesh, cubemesh, submesh, boundarymesh, readmesh, refine, coarsen, transfer, writevtk
 export P0, P1, R, Field, FEFunction, interpolate!, evaluate, freedofs, fixeddofs, dofrange
