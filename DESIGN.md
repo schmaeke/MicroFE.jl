@@ -22,7 +22,7 @@ contract that turns out wrong is reported back, decided by the maintainers, and 
   `d-1` become facet tags, so boundary regions (and internal interfaces) defined in gmsh can carry conditions and
   integrals. Physical names map to tags.
 - Local, conforming refinement without hanging nodes, using bisection. One code path serves every conforming input
-  mesh in every dimension. Fields transfer from parent to children.
+  mesh in every dimension, and coarsening that merges bisection siblings back. Fields transfer between the meshes.
 - VTK output (extension, `d ≤ 3`).
 - Shared-memory threading of all assembly.
 
@@ -62,6 +62,7 @@ struct Mesh{D,N,T}                      # src/mesh.jl
     ccolors::Vector{Vector{Vector{Int32}}}  # cell colouring: colour → blocks → cells; blocks of one colour share no vertex
     fcolors::Vector{Vector{Vector{Int32}}}  # facet colouring: blocks of one colour share no vertex of their adjacent cells
     gen::Vector{UInt8}                  # bisections per cell (refinement state; 0 for constructed meshes)
+    path::Vector{UInt64}                # bisection path bits per cell: the child index of each bisection with γ ≤ 2 (for coarsen)
 end
 struct P{K} end; const P0 = P{0}(); const P1 = P{1}(); const R = P{-1}()   # R: global constants
 struct Field{K,C,DG,L,M<:Mesh,S}         # src/spaces.jl; L = (K < 1 ? 1 : N) * C local dofs (K = -1, DG = false for R)
@@ -94,7 +95,8 @@ struct Boundary{S} sel::S end
   refinement stays in one similarity class (DGS Sect. 3.1, p. 6). With the plain Freudenthal triangulation and the
   colouring "index sum mod `d+1`" only one cell in `d+1` follows its Kuhn path, and the others degrade (max γ 5.2
   instead of 2.41 in 2D, 11.9 instead of 4.4 in 3D). Vertex and cell numbering may change.
-- An internal path takes cells as given, plus their `gen`, and skips the sort. `refine` uses it.
+- An internal path takes cells as given, plus their `gen` and `path`, and skips the sort. `refine`, `coarsen` and
+  `submesh` use it (through `derived`, which builds a mesh from per-cell state tuples).
 
 **Mesh helpers (from `mesh.jl`, used by all later tasks):**
 - `coords(m, c)` returns `SVector{N,SVector{D,T}}`.
@@ -119,8 +121,9 @@ mesh = cubemesh(8, 8)                        # unit box, 8 intervals per directi
 L = submesh(mesh, x -> x[1] < 0.5 || x[2] < 0.5; newboundary = "cut")   # cells (indices, Bool, selector); tags and refinement state kept
 S = boundarymesh(mesh[, sel])                # (d-1)-mesh of the (selected) boundary facets in ℝ^D, facet tags → cell tags; fresh refinement state
 mesh = readmesh("file.msh"; D = 2)           # msh 4.1 ASCII; physical groups of dim d → cell tags, dim d-1 → facet tags
-mesh, map = refine(mesh, marked)             # marked: cell indices, Bool vector, or predicate on centroids; conforming
-vh = transfer(uh, map)                       # P1: midpoint averaging; P0: copy to children
+mesh, map = refine(mesh, marked)             # marked: cell indices, Bool vector, or selector (as for Cells); conforming
+mesh, map = coarsen(mesh, marked)            # merges marked bisection siblings (undoes one bisection per cell at most)
+vh = transfer(uh, map)                       # refine: P1 interpolation, P0/R copy; coarsen: CG P1 interpolation, DG P1/P0 local L2 projection
 u = Field(mesh, P1, 3; dirichlet = ["wall", "sym" => 2, x -> x[1] ≈ 0])  # selector or selector => component(s)
 u = Field(mesh, P1, 3; dirichlet = Boundary())                          # whole boundary; Boundary(sel): facets selected by sel
 p = Field(mesh, P0)                          # P0 is DG; Field(mesh, P1; dg = true) for DG-P1
@@ -199,6 +202,10 @@ Read the docstrings in the source files for details.
   - `mesh(x, cells; colors, gen, ctag, facettags, cnames, fnames)` is the typed core of `Mesh`. Passing `colors = false` keeps
     each cell's vertex order as given (`refine` uses this).
   - Vertices not used by any cell are dropped. In `fcolors`, boundary-facet colours come first, then interior ones.
+  - Facets are matched without hashing: the facet slots (cell, opposite vertex) are bucketed by their least vertex with a
+    counting sort and compared within the buckets (threaded); facets are numbered by their first slot. Morton keys, the
+    vertices of each colour block and the closure checks of `refine` are threaded; results do not depend on the number
+    of threads.
   - Helpers: `coords`, `facetverts`, `selectcells`, `selectfacets(m, sel; boundary)`, `mid(points)`.
 - **geometry.jl**
   - `geometry(xs) -> (; G, vol, h)`.
@@ -231,6 +238,21 @@ refer to DGS. The full spec, with page references, came out of the refinement re
   2. Repeat: bisect every cell that contains an edge already in the `edge → midpoint` dictionary.
   3. Stop when no such cell is left.
   Boundary-facet tags are inherited through the same dictionary.
+- **Closure, incremental:** after the first iteration only cells bisected in the last iteration, their new children and
+  cells with two vertices at which the last iteration split edges can contain a split edge, so only these are checked
+  (threaded).
+- **Bisection path:** bisections with `γ ≤ 2` append the child index (0 first, 1 second) to `path` (`32 max(d, 2)`
+  bisections per cell fit). For `γ ≤ 2` the parent's vertex order cannot be recovered from the children (different
+  initial meshes refine to identical meshes), for `γ ≥ 3` it can.
+- **Coarsening** (`coarsen`, in `refine.jl`): the sibling of a cell `c` (first child) is its neighbour `n` across the facet
+  opposite `c[1]` with the same `gen`, `deleteat(n, γ) == deleteat(c, 1)`, matching facet and cell tags and, for
+  `γ ≤ 2`, an even path. A vertex is removed when all cells around it are marked, paired and have it as their newest
+  vertex; the pairs around it merge into their parents (`v_γ` from the second child replaces `v′`, the path loses its last
+  bit for `γ ≤ 2`, `gen` drops by one). Refining and then coarsening everything returns the initial mesh.
+- **Transfer after coarsening:** CG `P1` keeps the vertex values (interpolation, exact for functions linear on the merged
+  cell); DG `P1` and `P0` take the local L2 projection onto the merged cell, `U ↦ Σ_children U (I + J) Bᵀ (I - J/(n+1)) / 2`
+  with `J = 11ᵀ`, `n` basis functions and `B` the barycentrics of the merged cell at a child's vertices (it keeps cell
+  integrals and reproduces linear functions; `P0` gives the mean); `R` is unchanged.
 - **Guarantees:** it terminates (Thm 7a), stays shape-regular with at most `d!·d·2^(d-2)` similarity classes per initial
   cell (Thm 7b), and satisfies the closure estimate (Thm 8). The rule is purely combinatorial, so it also covers
   embedded meshes. The closure estimate is proven only for `d = D`. For `d = 1` the closure never propagates.
@@ -265,7 +287,7 @@ refer to DGS. The full spec, with page references, came out of the refinement re
      positive quadrature for p ≥ 3.
    - **Phase 3:** variable p with the minimum rule.
    - **Phase 4:** hp-adaptivity helpers.
-3. **Coarsening** by merging bisection siblings, and `transfer` as a sparse prolongation matrix for user-built
+3. **Coarsening** by merging bisection siblings (done on `main`), and `transfer` as a sparse prolongation matrix for user-built
    multigrid.
 4. **Periodic conditions** through vertex identification in the mesh.
 5. **Golf pass.**

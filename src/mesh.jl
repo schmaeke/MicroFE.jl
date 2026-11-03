@@ -20,6 +20,9 @@ cells for locality.
 Cells are renumbered along a Morton (Z-order) curve through their centroids and vertices in order of first use by the
 renumbered cells; vertices used by no cell are dropped. Errors are raised for non-conforming input (a facet shared by
 more than two cells), for tagged facets that are not facets of the mesh and for improper colourings.
+
+The refinement state of each cell is its vertex order, its number of bisections `gen` (0 for constructed meshes) and its
+bisection path bits `path`, which [`coarsen`](@ref) needs to undo bisections.
 """
 struct Mesh{D,N,T}
     x::Vector{SVector{D,T}}
@@ -33,6 +36,7 @@ struct Mesh{D,N,T}
     ccolors::Vector{Vector{Vector{Int32}}}
     fcolors::Vector{Vector{Vector{Int32}}}
     gen::Vector{UInt8}
+    path::Vector{UInt64}
 end
 
 # matrix input → vectors of static vectors; the function barrier keeps `mesh` type-stable
@@ -64,15 +68,16 @@ function greedy(c)
 end
 
 """
-    mesh(x, cells; ctag, facettags, cnames, fnames, colors = nothing, gen)
+    mesh(x, cells; ctag, facettags, cnames, fnames, colors = nothing, gen, path)
 
-Constructor behind [`Mesh`](@ref), which also takes the bisection generation `gen` per cell. With `colors = false`
+Constructor behind [`Mesh`](@ref), which also takes the refinement state per cell: the bisection generation `gen` and
+the bisection path bits `path` (see [`coarsen`](@ref)). With `colors = false`
 the vertex order within each cell is kept (no colour sort); refinement builds its meshes that way. Otherwise the
 cells are sorted by the given colouring (indexed by input vertex) or, for `colors = nothing`, by a greedy colouring
 computed after the renumbering.
 """
 function mesh(x::AbstractVector{SVector{D,T}}, c::AbstractVector{<:SVector{N}}; ctag = zeros(length(c)), facettags = (), cnames = Dict(), fnames = Dict(),
-              colors = nothing, gen = zeros(length(c))) where {D,T,N}
+              colors = nothing, gen = zeros(length(c)), path = gen) where {D,T,N}
     # Morton key of a point in the bounding box of the used vertices, 60 bits in total (threaded over the cells)
     lo, hi = (reduce((a, b) -> f.(a, b), (x[v] for e in c for v in e)) for f in (min, max))
     key(p) = (q = floor.(Int, (p - lo) ./ (hi - lo .+ 1e-300) * 2^(60 ÷ D)); sum(ntuple(b -> (q[(b - 1) % D + 1] >> ((b - 1) ÷ D) & 1) << (b - 1), Val(60))))
@@ -115,7 +120,7 @@ function mesh(x::AbstractVector{SVector{D,T}}, c::AbstractVector{<:SVector{N}}; 
         end
         ft[g > 0 ? g : error("tagged facet $v is not a facet of the mesh")] = t
     end
-    Mesh{D,N,float(T)}(x[u], cs, ctag[p], fc, fl, ft, cnames, fnames, colour(cs, eachindex(cs)), vcat((colour(cs, findall(f -> (f[2] > 0) == b, fc), fc) for b in 0:1)...), gen[p])
+    Mesh{D,N,float(T)}(x[u], cs, ctag[p], fc, fl, ft, cnames, fnames, colour(cs, eachindex(cs)), vcat((colour(cs, findall(f -> (f[2] > 0) == b, fc), fc) for b in 0:1)...), gen[p], path[p])
 end
 
 # Greedy block colouring of the items `is`: a colour is a list of blocks of 64 consecutive items (consecutive in the Morton
@@ -248,12 +253,41 @@ untagged) or a name, which is added to the facet names with a new tag number if 
 `submesh(square, x -> !(x[1] > 0 && x[2] < 0); newboundary = "cut")` cuts an L-shape out of a square mesh.
 """
 function submesh(m::Mesh, s; newboundary = 0)
-    k, fn = falses(length(m.cells)), copy(m.fnames)
-    k[s isa AbstractVector{<:Integer} ? s : selectcells(m, s)] .= true
+    k, fn, (nb, ft) = marks(m, s), copy(m.fnames), nbft(m)
     t = newboundary isa AbstractString ? get!(fn, newboundary, max(maximum(m.ftag), values(fn)...) + 1) : newboundary
-    q(e) = e > 0 && k[e]
-    mesh(m.x, m.cells[k]; colors = false, gen = m.gen[k], ctag = m.ctag[k], cnames = copy(m.cnames), fnames = fn,
-         facettags = [facetverts(m, f) => (m.ftag[f] > 0 ? m.ftag[f] : b > 0 && q(a) != q(b) ? t : 0) for (f, (a, b)) in pairs(m.fcell) if q(a) | q(b)])
+    # facets to a removed cell get the tag t unless tagged
+    derived(m, m.x, state(m, map.((a, b) -> a + (a < 1 && b > 0 && !k[b]) * t, ft, nb))[k], fn)[1]
+end
+
+# the cells of m marked by indices, a `Bool` vector or a selector (see `selectcells`), as a `BitVector`
+function marks(m, s)
+    k = falses(length(m.cells))
+    k[s isa AbstractVector{<:Integer} ? s : selectcells(m, s)] .= true
+    k
+end
+
+# per cell e and local vertex i: the neighbour across, and the tag of, the facet opposite i
+function nbft(m)
+    nb = zero.(m.cells)
+    ft = copy(nb)
+    for (f, l, t) in zip(m.fcell, m.floc, m.ftag), (e, n, i) in zip(f, reverse(f), l)
+        e > 0 && (nb[e] = setindex(nb[e], n, i); ft[e] = setindex(ft[e], t, i))
+    end
+    nb, ft
+end
+
+# the cells of m as state tuples for `derived`, with the facet tags ft[e][i] of each cell
+state(m, ft = nbft(m)[2]) = collect(zip(m.cells, m.gen, m.path, ft, Int32.(eachindex(m.cells))))
+
+# The mesh made by refine, coarsen or submesh from m: one cell per t[e] = (vertices, gen, path, tags of the facets opposite
+# each vertex, origin), on the vertices x, keeping the vertex order. Returns it and the origins renumbered with it; each
+# cell gets the cell tag of (the first entry of) its origin.
+function derived(m, x, t, fn = m.fnames)
+    n = mesh(x, first.(t); colors = false, gen = getindex.(t, 2), path = getindex.(t, 3), ctag = eachindex(t), cnames = copy(m.cnames), fnames = copy(fn),
+             facettags = [deleteat(v, i) => s[i] for (v, _, _, s) in t for i in eachindex(s) if s[i] > 0])
+    o = last.(t)[n.ctag]
+    n.ctag .= m.ctag[first.(o)]
+    n, o
 end
 
 """
