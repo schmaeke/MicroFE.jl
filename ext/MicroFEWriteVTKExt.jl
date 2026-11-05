@@ -4,7 +4,7 @@ using MicroFE, WriteVTK
 using MicroFE: fields, comps
 
 function MicroFE.writevtk(file, m::Mesh{D,N}; f...) where {D,N}
-    D < 4 && N < 5 || error("VTK output supports meshes with d ≤ 3 and D ≤ 3 only")
+    D < 4 && N < 5 || error("VTK output supports meshes with d ≤ 3 and D ≤ 3 only; write sections of larger meshes, made with `slice` (e.g. space-time meshes at an instant)")
     # (name, field, field coefficients) of every field; multi-field functions get numbered names
     F = [(string(k, h.fields isa Field ? "" : j), Y, h.u[dofrange(h.fields, j)]) for (k, h) in f for (j, Y) in pairs(fields(h.fields))]
     # output points: the mesh vertices, or separate points for every cell (q: their vertices) if some field is DG-P1 or the

@@ -418,3 +418,75 @@ function boundarymesh(m::Mesh, s = nothing)
     f = selectfacets(m, s; boundary = true)
     Mesh(m.x, facetverts.((m,), f); ctag = m.ftag[f], cnames = copy(m.fnames), m.period)
 end
+
+"""
+    slice(mesh, k => c) -> (section, map)
+    slice(mesh, φ) -> (section, map)
+
+The section of `mesh` by the hyperplane `x[k] = c`, or by the zero level set of a function `φ(x)`: a mesh of dimension
+`d - 1`, e.g. the solution of a space-time problem at one instant. [`transfer`](@ref) restricts finite element functions
+to it exactly, so it serves for output (also of meshes of dimension 4, which [`writevtk`](@ref) cannot write),
+evaluation and integrals over the section. For a 3d+t space-time mesh with time `x[4]`:
+```julia
+for (i, t) in enumerate(range(0, 1, 51))
+    s, r = slice(mesh, 4 => t)
+    writevtk("u_" * lpad(i, 2, '0'), s; u = transfer(uh, r), TimeValue = FEFunction(Field(s, R), [t]))
+end
+```
+ParaView reads `u_01.vtu`, `u_02.vtu`, … as a time series, with the times from the global constant field `TimeValue`
+(without it, the times are the file numbers).
+
+- `k => c`: the section lies in the other coordinates (coordinate `k` dropped, as when indexing an array with a
+  number): a 3D mesh in `ℝ³` for the 3d+t example, a 2D mesh in `ℝ²` for `slice(mesh, 3 => t)` in 2d+t. For several
+  hyperplanes, slice the section again (its coordinates are numbered without `k`) and transfer again.
+- `φ`: the zero level set of the linear interpolant of `φ` on each cell, which is exactly `φ = 0` for affine `φ`, e.g.
+  an oblique plane `x -> n ⋅ x - c`. The section stays in `ℝ^D` (a surface in 3D, like [`boundarymesh`](@ref)).
+
+Each cell is cut exactly: the section of a cell is a product of two simplices (its vertices on either side). Sections
+that are not simplices (quadrilaterals in 3D, triangular prisms in 4D) are split into simplices without new vertices,
+consistently between neighbors, so the section is a conforming mesh (a wireframe view shows these extra edges); vertices
+within rounding (`1e-12` of the largest `|φ|`) of the level set lie on it. Facets in the level set are taken from the
+cell on the side `φ < 0` (boundary facets from their cell), cells that touch it in less than a facet contribute nothing,
+and an empty section is an error. Cell tags and their names are kept, facet tags are not. Sections of a
+[`periodic`](@ref) mesh are periodic: for `k => c` the period vectors must lie in the hyperplane (`A[k, :] = 0`, checked),
+and `φ` must be periodic.
+
+With `map`, [`transfer`](@ref) restricts `P1` fields (continuous or not) as the linear function of the cell cut, and
+copies `P0` and `R` fields. Discontinuous fields take the values of the cell on the side `φ < 0` on facets in the level
+set, e.g. the left limit `u(t⁻)` of a discontinuous-in-time solution at a time level. The restricted fields have no
+Dirichlet conditions. `map.parent` is the cell cut for each cell of the section.
+"""
+# The section by the zero level set of the vertex values f (snapped to 0 within rounding); for k => c the points drop
+# coordinate k (π), `transfer` inserts it again (`lift`), and the period lattice drops it. Per cell (vertices v, values z):
+# u holds the h vertices A (z ≥ 0), then the vertices B (z < 0), each sorted by number. The section is Δ_A × Δ_B, split by
+# the staircase triangulation (monotone lattice paths through A × B; the bits of b are the steps in A, i the position in
+# A), on which neighbors agree. Points are keyed by edge; a vertex on the level set keys as itself, and degenerate
+# simplices are dropped. Facets on the level set are found in the cell on the side z < 0 (A the facet, B the opposite
+# vertex); a cell above a boundary facet on it takes that role (z flipped), as it has no neighbor below. Everything per
+# cell is static (no heap allocation for cells that are not cut, and only the Dict and the outputs otherwise).
+function slice(m::Mesh{D,N}, φ::F) where {D,N,F}
+    N > 2 || error("slice: the mesh must have dimension d ≥ 2")
+    (k, c), P, a = φ isa Pair ? φ : (0, 0), m.period, φ isa Pair
+    a && P !== nothing && !iszero(P.A[k, :]) && error("slice: the period vectors of a periodic mesh must lie in the hyperplane x[$k] = $c")
+    j = 1:D .!= k
+    π(x) = φ isa Pair ? deleteat(x, k) : x
+    g = a ? getindex.(m.x, k) .- c : φ.(m.x)
+    f = g .* (abs.(g) .> 1e-12maximum(abs, g))
+    K, y, t, nb = Dict{NTuple{2,Int32},Int32}(), π.(m.x[1:0]), Tuple{SVector{N - 1,Int32},Int32}[], nbft(m)[1]
+    Q(a, b) = get!(K, (a, f[a] == 0 ? a : b)) do
+        push!(y, π(image(P, (f[b] * m.x[a] - f[a] * image(P, m.x[b], m.x[a])) / (f[b] - f[a]))))
+        length(y)
+    end
+    for (e, v) in pairs(m.cells)
+        z = count(iszero, f[v]) == N - 1 && nb[e][argmax(abs.(f[v]))] < 1 ? -abs.(f[v]) : f[v]
+        h, u = count(≥(0), z), v[sortperm(SVector{N}(1:N); by = l -> (z[l] < 0, v[l]))]
+        0 < h < N && for b in 0:2^(N - 2)-1
+            count_ones(b) == h - 1 && (w = SVector(ntuple(l -> (i = 1 + count_ones(b & (1 << (l - 1) - 1)); Q(u[i], u[h+l+1-i])), Val(N - 1))); allunique(w) && push!(t, (w, e)))
+        end
+    end
+    isempty(t) && error("slice: the section is empty")
+    n = Mesh(y, first.(t); ctag = last.(t), cnames = copy(m.cnames), period = a && P !== nothing ? (; A = P.A[j, :], B = P.B[:, j], o = P.o[j]) : P)
+    p = copy(n.ctag)
+    n.ctag .= m.ctag[p]
+    n, (; mesh = n, parent = p, lift = y -> φ isa Pair ? insert(y, k, c) : y)
+end

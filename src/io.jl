@@ -61,7 +61,8 @@ end
     writevtk(file, mesh; fields...)
 
 Write `mesh` and the `FEFunction`s given as keyword arguments to the VTK file `file.vtu`, e.g.
-`writevtk("out", mesh; u = uh, T = Th)` (`d ≤ 3`, `D ≤ 3`). Requires `using WriteVTK`.
+`writevtk("out", mesh; u = uh, T = Th)` (`d ≤ 3`, `D ≤ 3`). Requires `using WriteVTK`. Meshes of dimension 4 (e.g.
+space-time meshes in 3d+t) are written as sections, see [`slice`](@ref).
 
 - Continuous `P1` fields become point data, `P0` fields cell data, and the cell tags are written as `ctag`. Global
   constant fields ([`R`](@ref)) become field data: an array of their `C` values.

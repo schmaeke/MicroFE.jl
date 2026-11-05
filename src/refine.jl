@@ -118,8 +118,8 @@ end
 """
     transfer(uh, map[, X]) -> FEFunction
 
-Transfer `uh` to the mesh returned with `map` by [`refine`](@ref) or [`coarsen`](@ref). Multi-field functions transfer
-field by field.
+Transfer `uh` to the mesh returned with `map` by [`refine`](@ref), [`coarsen`](@ref) or [`slice`](@ref). Multi-field
+functions transfer field by field.
 
 After refinement, `P1` values (continuous or not) are the parent's linear function evaluated at the new vertices, which
 is exact (nested spaces); `P0` and `R` values are copied to the children.
@@ -131,16 +131,21 @@ After coarsening, unchanged cells keep their values, and every merged cell gets
   `P0` values become the mean of the two children (they have the same volume);
 - `R`: the same constant.
 
+On a section, `P1` values (continuous or not) are the linear function of the cell cut, evaluated at the section's
+vertices, which is exact; `P0` and `R` values are copied. Discontinuous fields take the values of the cell on the side
+`φ < 0` on facets in the level set (see [`slice`](@ref)).
+
 `X` are the fields on the new mesh (a field or tuple matching `uh`). By default they are rebuilt with the same
-element, components, continuity and Dirichlet specification (re-evaluated on the new mesh); pass `X` to change them.
+element, components, continuity and Dirichlet specification (re-evaluated on the new mesh; on a section without
+Dirichlet conditions); pass `X` to change them.
 """
-function transfer(uh, r, X = rebuild(uh.fields, r.mesh))
+function transfer(uh, r, X = rebuild(uh.fields, r))
     vh = FEFunction(X)
     map(fields(uh.fields), fields(X), offsets(uh.fields), offsets(X)) do Y, Z, o, q
         m, U = Y.mesh, c -> uh.u[o .+ Y.dofs[c]]
         for (e, p) in enumerate(haskey(r, :parent) ? r.parent : r.children)
-            # (the old cells unwrapped near the new one, on periodic meshes)
-            xs = coords(Z.mesh, e)
+            # (the old cells unwrapped near the new one, on periodic meshes; section vertices lifted back to ℝ^D)
+            xs = get(r, :lift, identity).(coords(Z.mesh, e))
             vh.u[q .+ Z.dofs[e]] = p isa Integer ? lift(Y, U(p), coords(m, p, xs[1]), xs) : p[2] < 1 ? U(p[1]) :
                                    fold(Y, U(p[1]), U(p[2]), γ(m, p[1]), xs, coords(m, p[1], xs[1]), coords(m, p[2], xs[1]))
         end
@@ -148,15 +153,16 @@ function transfer(uh, r, X = rebuild(uh.fields, r.mesh))
     vh
 end
 
-rebuild(X::Tuple, m) = map(Y -> rebuild(Y, m), X)
-rebuild(X::Field{K,C,G}, m) where {K,C,G} = Field(m, P{K}(), C; dg = G, dirichlet = X.dirichlet)
+# the fields of `transfer` on the mesh of r (sections: without Dirichlet conditions, whose selectors refer to the cut mesh)
+rebuild(X::Tuple, r) = map(Y -> rebuild(Y, r), X)
+rebuild(X::Field{K,C,G}, r) where {K,C,G} = Field(r.mesh, P{K}(), C; dg = G, dirichlet = haskey(r, :lift) ? nothing : X.dirichlet)
 
-# local dof values `U` (component fastest) of a parent cell with vertices `xs`, evaluated on the child with vertices `ys`:
-# per component, the values times the barycentrics B of the parent at the child's vertices (columns), λ = G (y - centroid) +
-# 1/N; P0 and R have a single basis function, B = 1
+# local dof values `U` (component fastest) of a parent cell with vertices `xs`, evaluated on the child with vertices `ys`
+# (fewer for a section): per component, the values times the barycentrics B of the parent at the child's vertices
+# (columns), λ = G (y - centroid) + 1/N with the parent's N; P0 and R have a single basis function, B = 1
 lift(Y::Field{K,C,G,L}, U, xs, ys) where {K,C,G,L} = vec(reshape(U, Size(C, L ÷ C)) * bc(Y, xs, ys))
 bc(::Field, xs, ys) = ones(SMatrix{1,1})
-@inline bc(::Field{1}, xs, ys::SVector{N}) where {N} = geometry(xs).G * (reduce(hcat, ys) .- mid(xs)) .+ 1 / N
+@inline bc(::Field{1}, xs, ys) = geometry(xs).G * (reduce(hcat, ys) .- mid(xs)) .+ 1 / length(xs)
 
 # local dof values of a merged cell (vertices xs) from those (U, V) of its two children (vertices ys, zs), the first of
 # which was created by a bisection with γ. Continuous P1: the vertex values (v_γ from the second child, the others from

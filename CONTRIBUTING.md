@@ -11,8 +11,9 @@ user-facing overview is in `README.md`. Coding agents additionally follow `CLAUD
 included); `P0` (DG), `P1` (CG or DG per field) and `R` (global constants, e.g. Lagrange multipliers), with `C`
 components and multi-field tuples; 0-, 1- and 2-forms on cells, interior and boundary facets; residuals with exact
 ForwardDiff Jacobians; strong Dirichlet conditions (CG only; weak ones are user forms); Kuhn box meshes, Gmsh import,
-periodic meshes, submeshes and boundary meshes; conforming bisection refinement, coarsening and field transfer; VTK
-output (extension, `d ≤ 3`); threading of all assembly.
+periodic meshes, submeshes and boundary meshes; sections by hyperplanes and level sets (e.g. space-time meshes at an
+instant); conforming bisection refinement, coarsening and field transfer; VTK output (extension, `d ≤ 3`; larger meshes
+as sections); threading of all assembly.
 
 **Out of scope:** solvers, preconditioners and time integrators (we provide matrices, residuals, Jacobians, dof sets and
 block ranges), hanging nodes, distributed memory.
@@ -66,7 +67,7 @@ Every change must meet these before it is merged:
 
 | File | Contents |
 |---|---|
-| `mesh.jl` | `Mesh`, topology, colorings, ordering, `cubemesh`, `periodic`, `submesh`, `boundarymesh`, selectors |
+| `mesh.jl` | `Mesh`, topology, colorings, ordering, `cubemesh`, `periodic`, `submesh`, `boundarymesh`, `slice`, selectors |
 | `geometry.jl` | `geometry(xs) -> (; G, vol, h)`, `facetgeometry(g, xs, k) -> (; n, vol, h)` |
 | `quadrature.jl` | `rule(Val(N), Val(p)) -> (λs, ws)`, `facetrule(Val(N), p, k)` |
 | `shapes.jl` | evaluated shapes (`shape`, `value`), `Zero`, two-sided `sides`, `∇ div ε curl inside outside jump avg upwind` |
@@ -165,6 +166,8 @@ numbers are the printed pages of DGS. Sources in detail: `LITERATURE.md`.
   returns the initial mesh.
 - **Transfer:** after refinement P1 interpolation, P0/R copy. After coarsening CG P1 keeps vertex values; DG P1 and P0
   take the local L2 projection onto the merged cell (keeps cell integrals, reproduces linear functions); R unchanged.
+  On a section (`map.lift` inserts the cut coordinate again) P1 is the cut cell's linear function at the section
+  vertices, P0/R copy, and fields are rebuilt without Dirichlet conditions.
 - **Guarantees** (DGS, for `d = D ≥ 2`): termination (Thm 7a), at most `d!·d·2^(d-2)` similarity classes per initial
   cell (Thm 7b, from Arnold, Mukherjee, Pouly 2000, Thm. 4.5), closure estimate (Thm 8, with a constant that grows with
   the number of colors). The rule is combinatorial, so it applies unchanged to `d = 1` and to embedded meshes, where
@@ -183,13 +186,21 @@ non-periodic meshes pay nothing.
 - Geometry needs cells as they lie in space: `coords(m, c[, z])`, the single place where cell coordinates are gathered,
   returns the vertex images nearest to `z`. New refinement midpoints, selector centroids and P0 dof points are wrapped
   into the fundamental domain; `evaluate` also searches the images of the query point; `writevtk` writes unwrapped
-  per-cell points.
+  per-cell points. Sections cut the unwrapped edges and are periodic again: `k => c` drops row `k` of `A` (which must
+  be zero, checked), level sets keep the lattice.
 - `cubemesh(…; periodic)` keeps the parity coloring only if every periodic direction has an even number of intervals.
 
 ### Other internals
 
 - `evaluate` finds cells through a uniform grid of about one bucket per cell (sorted keys `bucket << 32 + cell`); a point
   goes to the candidate where its least barycentric coordinate is largest. Threaded, no allocation per point.
+- `slice` (sections) is exact and dimension independent: a cell with vertices `A` on the side `φ ≥ 0` and `B` on the
+  side `φ < 0` is cut in `Δ_A × Δ_B`, split by the staircase triangulation (monotone lattice paths through `A × B`, both
+  sorted by vertex number, so neighbors agree on common facets and the section is conforming). Points are keyed by
+  edge in a `Dict`; values within `1e-12 max|φ|` snap to 0, a vertex on the level set keys as itself and degenerate
+  simplices are dropped. A facet in the level set comes from the cell on the side `φ < 0`, or from its only cell if it
+  is a boundary facet (that cell's values flipped), so discontinuous fields show `u(t⁻)` at a time level. The work per
+  cell is static, without heap allocation (`φ::F` forces specialization: `φ` is only passed on, never called).
 - `readmesh` reads linear simplices (Gmsh types 1, 2, 4); other top-dimensional types are an error. Physical groups of
   dimension `d` become cell tags, `d-1` facet tags. Tests generate meshes with the `gmsh` binary and skip without it.
 

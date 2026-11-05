@@ -12,6 +12,7 @@ Compact finite elements on simplices of any dimension in Julia, fast on one thre
 - Forms on cells, interior and boundary facets, written as plain Julia functions; nonlinear residuals with exact
   Jacobians (ForwardDiff)
 - Meshes of any dimension, also embedded surfaces: box meshes, Gmsh import, periodic meshes, submeshes and boundary meshes
+- Exact sections by hyperplanes and level sets, e.g. of space-time meshes at an instant (for output of 4D meshes)
 - Conforming local refinement by bisection, coarsening and field transfer
 - Threaded, allocation-free assembly; VTK output through WriteVTK
 

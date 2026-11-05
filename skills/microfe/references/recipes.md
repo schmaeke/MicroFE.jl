@@ -488,9 +488,22 @@ files = writevtk("solution", mesh; u = uh, gradient = FEFunction(V, gradient), s
 println(mean, " ", flux, " ", area, " ", centroid, " ", maximum(values), " ", files)
 ```
 
+```julia
+# space-time (here 2d+t, time x[3]): exact sections at instants; `TimeValue` gives ParaView the time of each file
+st = cubemesh(8, 8, 8)
+wh = interpolate!(FEFunction(Field(st, P1)), x -> sin(π * x[1]) * x[3])
+for (i, t) in enumerate(range(0, 1, 5))
+    s, r = slice(st, 3 => t)                                       # a 2D mesh in ℝ² (coordinate 3 dropped)
+    writevtk("wave_" * lpad(i, 2, '0'), s; w = transfer(wh, r), TimeValue = FEFunction(Field(s, R), [t]))
+end
+```
+
 - `writevtk` needs `using WriteVTK`; continuous P1 becomes point data, P0 cell data, multi-component fields vectors. A
   multi-field `uh` is written as `u1, u2, …`; name the fields by passing `uh[1]`, `uh[2]` separately. For time series
-  write `name_000`, `name_001`, …: ParaView groups them.
+  write `name_000`, `name_001`, …: ParaView groups them, and takes the times from an `R` field named `TimeValue`.
+- `slice(mesh, k => c)` / `slice(mesh, φ)` cut along a hyperplane or level set (dimension `d - 1`, any `d ≥ 2`);
+  `transfer(uh, r)` restricts fields exactly (P1, DG P1, P0, R). Slice again for two cuts. Non-simplex sections
+  (quads, prisms) are split into simplices, so a wireframe shows extra edges. Fields on sections have no Dirichlet dofs.
 - Reactions at Dirichlet dofs: the residual `A * uh.u - b` at `fixeddofs(X)`, or the residual form tested with a
   function that is 1 on the boundary part (`examples/plasticity.jl`, `examples/cylinder.jl`), which is more accurate.
 

@@ -175,6 +175,9 @@ writevtk("poisson", mesh; u = uh)                              # poisson.vtu for
 - Cellwise values: `assemble((w, v, _) -> q(w) * v, uh, Q) ./ assemble((v, _) -> v, Q)` with `Q = Field(mesh, P0)` is
   the P0 projection, exact for cellwise constants like `∇` of P1. Wrap in `FEFunction(Q, values)` for output.
 - `writevtk("name", mesh; u = uh, p = ph, …)` writes `name.vtu` (needs `using WriteVTK`). Recipe 15.
+- Sections: `s, r = slice(mesh, k => c)` (hyperplane `x[k] = c`, coordinate `k` dropped) or `slice(mesh, φ)` (level set
+  `φ(x) = 0`), then `transfer(uh, r)`; exact. Space-time meshes (1d/2d/3d + t) are written at instants this way, with
+  `TimeValue = FEFunction(Field(s, R), [t])` for ParaView's time. Recipe 15.
 
 ## Choosing a discretization
 

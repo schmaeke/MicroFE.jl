@@ -10,7 +10,7 @@ module MicroFE
 using LinearAlgebra, SparseArrays, StaticArrays
 import FastGaussQuadrature, ForwardDiff, NearestNeighbors, OhMyThreads
 
-export Mesh, cubemesh, periodic, submesh, boundarymesh, readmesh, refine, coarsen, transfer, writevtk
+export Mesh, cubemesh, periodic, submesh, boundarymesh, slice, readmesh, refine, coarsen, transfer, writevtk
 export P0, P1, R, Field, FEFunction, interpolate!, evaluate, freedofs, fixeddofs, dofrange
 export Cells, Interior, Boundary, assemble, assemble!, sparsity, linearize, linearize!, solve!
 export ∇, ε, curl, inside, outside, jump, avg, upwind
