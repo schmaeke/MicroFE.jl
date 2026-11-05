@@ -469,6 +469,8 @@ uh = solve!(FEFunction(X), assemble((u, v, _) -> ∇(u) ⋅ ∇(v), X, X), assem
 mean = assemble((w, _) -> w, uh)                                   # ∫ u
 flux = assemble((w, (; n)) -> ∇(w) ⋅ n, uh; on = Boundary())     # ∫ ∂u/∂n: -0.95 here, → -∫ f = -1 as h → 0
 area = assemble(_ -> 1.0, mesh; on = Boundary("x1-"))             # measure of a boundary part
+# vectors of integrals in one sweep: test with a global constant field with C components
+centroid = assemble((v, (; x)) -> x ⋅ v, Field(mesh, R, 2); degree = 1) / assemble(_ -> 1.0, mesh)   # [0.5, 0.5]
 
 # point values: one call for many points (each call builds a search structure)
 line = [SA[t, 0.5] for t in range(0, 1, 101)]
@@ -483,7 +485,7 @@ P = Field(mesh, P1, 2)
 g = FEFunction(P, assemble((u, v, _) -> u ⋅ v, P, P) \ assemble((w, v, _) -> ∇(w) ⋅ v, uh, P))
 
 files = writevtk("solution", mesh; u = uh, gradient = FEFunction(V, gradient), smooth = g)
-println(mean, " ", flux, " ", area, " ", maximum(values), " ", files)
+println(mean, " ", flux, " ", area, " ", centroid, " ", maximum(values), " ", files)
 ```
 
 - `writevtk` needs `using WriteVTK`; continuous P1 becomes point data, P0 cell data, multi-component fields vectors. A

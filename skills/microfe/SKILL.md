@@ -81,9 +81,9 @@ writevtk("poisson", mesh; u = uh)                              # poisson.vtu for
   it is `(; x, h, cell, tag)`, on facets `(; x, h, n, facet, tag)`, with `h` the cell or facet diameter and `n` the unit
   normal (outward on the boundary, from inside to outside on interior facets). Destructure what you need:
   `(v, (; x, n)) -> …`.
-- **The integrand returns a scalar.** Vector-valued unknowns are `SVector`s: test them with `⋅` (`t ⋅ v`, `σ ⋅ ε(v)`,
-  where `⋅` of two matrices is the Frobenius product). Returning a vector fails with an obscure error (`type SArray has
-  no field partials`).
+- **The integrand returns a number.** Vector-valued unknowns are `SVector`s: test them with `⋅` (`t ⋅ v`, `σ ⋅ ε(v)`,
+  where `⋅` of two matrices is the Frobenius product). To integrate a vector quantity in one sweep, test it with a
+  global constant field: `assemble((w, v, _) -> w ⋅ v, uh, Field(mesh, R, C))` is the vector of component integrals.
 - **Operators:** `∇(u)` (vector for scalar fields, `C × D` matrix for vector fields; also of expressions like
   `∇(u[1])`), `div`, `ε` (symmetric gradient), `curl`, components `u[i]`, any Julia function of these. On interior
   facets arguments are two-sided: `jump(u) = inside(u) - outside(u)`, `avg`, `inside`, `outside`, `upwind(u, β ⋅ n)`;
@@ -98,8 +98,7 @@ writevtk("poisson", mesh; u = uh)                              # poisson.vtu for
   `assemble(X, X) do (u, p), (v, q), _ … end` with `X = (Field(mesh, P1, 2), Field(mesh, P1))`. MicroFE calls the
   integrand once per field pair, with the inactive fields replaced by a placeholder `Zero()` that vanishes in sums and
   products. So write a sum of terms, each linear in one test function (`σ ⋅ ε(v) + σ₃₃ * w`), and don't pack trial or
-  test functions into arrays (`SA[v[1], q]` fails with `no method matching zero(::MicroFE.Zero)`) or put them through
-  nonlinear functions. `uh[i]` of a multi-field `FEFunction` is field `i` (a view).
+  test functions into arrays (`SA[v[1], q]`) or put them through nonlinear functions. `uh[i]` of a multi-field `FEFunction` is field `i` (a view).
 - **Matrix forms must be bilinear.** A source term inside a matrix form, or a term like `exp(u) * v`, raises "the
   integrand of a matrix form has a term without the trial argument …". Put sources into the vector form and use
   `linearize` for nonlinear problems. Careful: a nonlinearity that vanishes at `u = 0` (`u^2 * v`) is *not* caught and
@@ -142,7 +141,7 @@ writevtk("poisson", mesh; u = uh)                              # poisson.vtu for
   increment as a smooth field over the whole domain (e.g. `uh.u .+= Δ .* φ.u` with `φ` interpolating the final
   boundary displacement linearly into the body), not only on the boundary dofs: moving the boundary alone squeezes the
   adjacent cells, possibly to `det F ≤ 0`, where `log J` throws. `examples/plasticity.jl` does this.
-- **Repeated assembly:** `A = sparsity(X, X; on = (Cells(), Boundary()))` once, then `fill!(nonzeros(A), 0)` and
+- **Repeated assembly:** `A = sparsity(X, X; on = (Cells(), Boundary()))` (a domain or a tuple of domains) once, then `fill!(nonzeros(A), 0)` and
   `assemble!(A, f, X, X; on)` / `linearize!(J, r, f, uh, X)` per step: no allocation. Recipe 16.
 - **Blocks:** `dofrange(X, i)` is the global dof range of field `i` (block preconditioners, extracting the pressure).
 - **Eigenproblems:** restrict stiffness and mass to `freedofs(X)`. Recipe 10.
@@ -169,7 +168,8 @@ writevtk("poisson", mesh; u = uh)                              # poisson.vtu for
 ## Post-processing
 
 - Scalars: `assemble((w, p) -> …, uh; on = …)`, e.g. errors, means, boundary fluxes `∇(w) ⋅ n`, the domain measure
-  `assemble(_ -> 1.0, mesh)`.
+  `assemble(_ -> 1.0, mesh)`. Vectors of integrals (mean velocity, force vector, centroid) in one sweep:
+  `assemble((w, v, _) -> w ⋅ v, uh, Field(mesh, R, C))`.
 - Point values: `uh(x)`, or `evaluate(uh, points)` for many points at once (much faster; `outside = NaN` tolerates
   points off the mesh).
 - Cellwise values: `assemble((w, v, _) -> q(w) * v, uh, Q) ./ assemble((v, _) -> v, Q)` with `Q = Field(mesh, P0)` is
@@ -197,8 +197,8 @@ Recipes for each are in [references/recipes.md](references/recipes.md).
 | Symptom | Cause | Fix |
 |---|---|---|
 | `MethodError` naming your anonymous function, hint about the point record | integrand without `p` | `(u, v, _) -> …` |
-| `type SArray has no field partials` | integrand returns a vector | contract with `⋅`, e.g. `t ⋅ v` |
-| `no method matching zero(::MicroFE.Zero)` or `iterate(::MicroFE.Zero)` | test/trial functions of a multi-field form packed into an array or put through `norm` etc. | separate terms per field |
+| "integrands must return a number" | integrand returns a vector | contract with `⋅` (`t ⋅ v`), or an `R` test function for vector integrals |
+| `MethodError` with `MicroFE.Zero`, hint about inactive fields | test/trial functions of a multi-field form packed into an array or put through `norm` etc. | separate terms per field |
 | "term without the trial argument" | source in a matrix form, or a nonlinear bilinear form | source into `b`; `linearize` |
 | wrong solution with inhomogeneous Dirichlet data | values not set before `solve!` | `interpolate!(uh, g; dofs = fixeddofs(X))` first |
 | Newton stalls at the reaction level | norm over all dofs | `norm(r[freedofs(X)])` |
@@ -210,7 +210,6 @@ Recipes for each are in [references/recipes.md](references/recipes.md).
 | `uh(x)` in a loop is slow | each call builds a search structure | `evaluate(uh, points)` once |
 | refined mesh, stale results / dimension mismatch | old fields or matrices reused | rebuild after `refine`/`coarsen`; `transfer` functions |
 | "refine all" on a Gmsh mesh multiplies cells too fast | closure with greedy coloring | mark `findall(<(s), mesh.gen)` (`?refine`) |
-| `MethodError: no method matching iterate(::Cells{Nothing})` from `sparsity` | `on` takes a tuple there | `sparsity(X, X; on = (Cells(),))` |
 | `DomainError` in `log` during load stepping | boundary moved alone, cells inverted | smooth predictor over the domain (see "Load stepping") |
 | mesh does not coarsen behind a moving or spreading solution | Crank–Nicolson noise, or too few `coarsen` calls | BDF2/backward Euler; adapt every few steps |
 

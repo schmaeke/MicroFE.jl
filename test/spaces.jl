@@ -122,6 +122,11 @@ end
     @test_throws "field 2 must have 1 component" interpolate!(FEFunction(X), x -> (g(x), g(x)))
     @test_throws "same mesh" FEFunction((u, Field(cubemesh(0:1, 0:1), P0)))
 end
+@testset "element types" begin
+    # every element constant has its own docstring
+    @test all(s -> Base.Docs.hasdoc(MicroFE, s), (:P0, :P1, :R))
+end
+
 @testset "global constants R" begin
     m = cubemesh(0:0.5:1, 0:0.5:1)
     λ = Field(m, R, 3)

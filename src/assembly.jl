@@ -67,6 +67,9 @@ Integrate `f(args..., p)` over the domain `on` (`Cells`, `Boundary` or `Interior
   and `(; x, h, n, facet, tag)` on facets (`h` the cell or facet diameter, `n` the unit normal pointing out of the
   inside cell). On interior facets arguments are two-sided (use `inside`, `outside`, `jump`, `avg`, `upwind`). The
   point record is always passed: write `(u, v, _) -> u * v`, not `(u, v) -> u * v`.
+- `f` returns a number; contract vector-valued arguments with the test function (`t ⋅ v`, `σ ⋅ ε(v)`). To integrate a
+  vector quantity in one sweep, test it with a global constant field with `C` components: `assemble((w, v, _) -> w ⋅ v,
+  uh, Field(mesh, R, C))` is the vector of the integrals of the `C` components of `uh`.
 - With a mesh instead of arguments, `f(p)` gets the point record only, e.g. the measure of a boundary part
   `assemble(_ -> 1.0, mesh; on = Boundary("inlet"))` or the integral of data `assemble(p -> g(p.x), mesh; degree = 4)`.
 - Matrix forms must be bilinear: linear in the trial argument. A term without the trial argument (a source term, which
@@ -142,10 +145,11 @@ Base.:\(A::Pattern, b::AbstractVecOrMat) = A.matrix \ b
 """
     sparsity(trial, test; on = (Cells(), Interior(), Boundary()))
 
-Sparse matrix (rows = test dofs) with the union pattern of all couplings of `trial` and `test` on the given domains,
-holding explicit zeros. Fields couple through interior facets only when an `Interior` domain is included. It is a
-[`Pattern`](@ref), which also stores the position of each local matrix entry on these domains, so that repeated
-[`assemble!`](@ref) and [`linearize!`](@ref) calls on them skip the search in the matrix columns:
+Sparse matrix (rows = test dofs) with the union pattern of all couplings of `trial` and `test` on the domains `on` (a
+domain or a tuple of domains), holding explicit zeros. Fields couple through interior facets only when an `Interior`
+domain is included. It is a [`Pattern`](@ref), which also stores the position of each local matrix entry on these
+domains, so that repeated [`assemble!`](@ref) and [`linearize!`](@ref) calls on them skip the search in the matrix
+columns:
 ```julia
 A = sparsity(X, X)
 assemble!(A, a, X, X)
@@ -153,9 +157,10 @@ assemble!(A, s, X, X; on = Interior())
 assemble!(A, n, X, X; on = Boundary("wall"))
 ```
 The positions take one `Int32` per pair of test and trial basis functions (not per component) of each item, and one
-per cell and facet. Fields of type [`R`](@ref P0) give dense rows and columns.
+per cell and facet. Fields of type [`R`](@ref) give dense rows and columns.
 """
 function sparsity(trial, test; on = (Cells(), Interior(), Boundary()))
+    on isa Tuple || (on = (on,))
     m = msh(test)
     n(X, d) = length(fb(X, d isa Interior ? (1, 1) : (1,)))
     Is = items(m, on, d -> n(trial, d) * n(test, d))
@@ -272,9 +277,13 @@ deg(a::FEFunction) = deg(a.fields)
 deg(X::Tuple) = maximum(deg, X)
 
 # a hint for MethodErrors of integrands called with a point record (the most common one: an integrand without it)
+# and one for operations on the Zero() of an inactive field in a multi-field form (packed into an array, or norm etc.)
 __init__() = Base.Experimental.register_error_hint(MethodError) do io, e, _...
     any(a -> a isa NamedTuple && haskey(a, :h), e.args) && print(io, "\nMicroFE calls integrands as f(arguments..., p), with the point record p last. If this ",
         "is the integrand, it must take p, e.g. (u, v, _) -> u * v instead of (u, v) -> u * v.")
+    any(a -> a isa Zero, e.args) && print(io, "\nIn multi-field forms MicroFE passes the fields that are inactive in an evaluation as Zero(), which vanishes in ",
+        "sums and products. Write the integrand as a sum of terms, each linear in one test function (and, in matrix forms, one trial function), ",
+        "instead of packing fields into arrays (SA[v[1], q]) or applying nonlinear functions to them.")
 end
 
 # basis arguments; arguments with the first basis argument turned into a variable
@@ -386,13 +395,13 @@ end
 # test leaves of R fields write to Q
 function pass!(A, b, f::F, args, Ds, Gs, (_, S, Λs, ws, ps), cols, Q) where {F}
     cs = map(Λ -> map((a, G) -> a isa FEFunction ? cv(a.fields, G, S, Λ) : nothing, args, Gs), Λs)
-    all(a -> a isa FEFunction, args) && return sum(map((x, w, p) -> w * value(@inline f(x..., p)), cs, ws, ps))
+    all(a -> a isa FEFunction, args) && return sum(map((x, w, p) -> w * sc(value(@inline f(x..., p))), cs, ws, ps))
     map(args, Ds) do X, D
         X isa FEFunction || map(fields(X), D, vals(D)) do Y, t, j; @inline; map(t, vals(t)) do d, s
             @inline
             T = Y isa Field{-1} ? Q : something(A, b)
             V = rp(ga(nothing, D), (TestTag(), nothing), j, s)
-            y = reduce(+, map(@inline((Λ, x, w, p) -> w * value(@inline f(map((a, y) -> a isa FEFunction ? y : cv(X, V, S, Λ), args, x)..., p))), Λs, cs, ws, ps))
+            y = reduce(+, map(@inline((Λ, x, w, p) -> w * sc(value(@inline f(map((a, y) -> a isa FEFunction ? y : cv(X, V, S, Λ), args, x)..., p)))), Λs, cs, ws, ps))
             y isa Zero || (A === nothing ? add!(T, d, SVector(y.partials.values)) : y.partials[1] isa ForwardDiff.Dual && add!(T, (d, bo(X, D, j, s)...), cols, y.partials))
         end end
     end
@@ -401,6 +410,12 @@ end
 
 # a window: zeros over the ranges x, and the offsets of their indices
 w(x...) = (zeros(length.(x)...), (first.(x) .- 1)...)
+
+# integrands return numbers (or Zero() for inactive fields); resolved by dispatch, so free in the loop
+sc(y::Union{Number,Zero}) = y
+sc(y) = throw(ArgumentError("an integrand returned a $(typeof(y).name.name), but integrands must return a number: contract vector-valued arguments " *
+                            "with the test function (t ⋅ v, σ ⋅ ε(v)), or integrate a vector quantity with a test function of the global " *
+                            "constants, assemble((w, v, _) -> w ⋅ v, uh, Field(mesh, R, C))"))
 
 # b[d] += v, also into a window (a, o) of b; `Chk()` checks that v is zero (and, as coefficients, gives zeros)
 add!(b, d, v) = b[d] += v

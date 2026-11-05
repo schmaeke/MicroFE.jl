@@ -111,8 +111,9 @@ Every change must meet these before it is merged:
 - Integrands are called as `value(@inline f(args..., p))`: inlining at the call site removes unused gradient work
   (without it Stokes runs about 3× slower). The quadrature degree reaches `rule` as a `Val` through a function barrier.
 - Bilinearity of matrix forms is checked once per call, on the first item: the vector form with a zero trial function
-  must vanish (a per-entry check in the hot loop cost 17 %). A `MethodError` from an integrand gets a hint registered in
-  `__init__` (no cost in the loop).
+  must vanish (a per-entry check in the hot loop cost 17 %). Integrand results must be numbers: `sc` dispatches on the
+  result type, so the check costs nothing in the loop. `MethodError`s from integrands get hints registered in `__init__`
+  (a missing point record; operations on the `Zero()` of an inactive field), which cost nothing either.
 - Test and trial partials are seeded directly from the shape tables, not as products of one-hot seeds (whose constant
   zeros IEEE rules keep). A jet-based kernel was measured on P1 and not adopted: at most 13 % faster, 10–35 % slower to
   compile, and it loses the bitwise symmetry of symmetric forms.

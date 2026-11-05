@@ -1,20 +1,45 @@
 # Element types, fields, dof numbering (CG/DG), Dirichlet sets, FE functions. Design: CONTRIBUTING.md.
 
-"""
-    P0, P1, R
+# element types: P{K} with the polynomial degree K, and K = -1 for the global constants R
+struct P{K} end
 
-Element types: constant (`P0`) and linear (`P1`) Lagrange elements, and `R`, the global constants. `P0` is always
-discontinuous. A field `Field(mesh, R, C)` has `C` dofs in total, the components of one constant vector on the whole
-mesh; its typical use is a Lagrange multiplier for a global constraint, e.g. a zero mean pressure in Stokes flow:
+"""
+    P0
+
+Cellwise constant element: one dof per cell and component, located at the centroid, always discontinuous
+(`Field(mesh, P0, C)`). Typical uses: cell data, error indicators, finite volumes, and P0 projections
+(`assemble((w, v, _) -> q(w) * v, uh, Q) ./ assemble((v, _) -> v, Q)`). See [`Field`](@ref), [`P1`](@ref), [`R`](@ref).
+"""
+const P0 = P{0}()
+
+"""
+    P1
+
+Linear Lagrange element on simplices: one dof per vertex and component, continuous (`Field(mesh, P1, C)`, the default,
+with strong Dirichlet conditions through `dirichlet`) or discontinuous with one dof per cell vertex
+(`Field(mesh, P1, C; dg = true)`). See [`Field`](@ref), [`P0`](@ref), [`R`](@ref).
+"""
+const P1 = P{1}()
+
+"""
+    R
+
+The global constants: a field `Field(mesh, R, C)` has `C` dofs in total, the components of one constant vector on the
+whole mesh. Its typical use is a Lagrange multiplier for a global constraint, e.g. a zero mean pressure in Stokes flow:
 ```julia
 X = (u, p, λ) = (Field(m, P1, 2; dirichlet = Boundary()), Field(m, P1), Field(m, R))
 A = assemble(X, X) do (u, p, λ), (v, q, μ), _
     ∇(u) ⋅ ∇(v) - p * div(v) - q * div(u) + λ * q + μ * p
 end
 ```
+As a test function it integrates vector quantities in one sweep: `assemble((w, v, _) -> w ⋅ v, uh, Field(mesh, R, C))`
+is the vector of the integrals of the `C` components of `uh`.
+
+In forms an `R` field behaves like a `P0` field with the same value on every cell (zero gradient, `jump(λ) = 0`). Its
+rows and columns in a matrix are dense, so use a few at most. It takes neither `dirichlet` nor `dg = true`, and
+`interpolate!` leaves it unchanged. See [`Field`](@ref).
 """
-struct P{K} end
-const P0, P1, R = P{0}(), P{1}(), P{-1}()
+const R = P{-1}()
 
 """
     Field(mesh, P1, C = 1; dg = false, dirichlet = nothing)
@@ -25,7 +50,7 @@ A finite element field with `C` components. `P1` fields are continuous unless `d
 discontinuous (`dg` defaults to `true` for them, and `dg = false` is an error). Multi-field spaces are tuples of
 fields.
 
-`R` fields are global constants with `C` dofs (see [`R`](@ref P0)). Every cell has the same local dofs, so in forms
+`R` fields are global constants with `C` dofs (see [`R`](@ref)). Every cell has the same local dofs, so in forms
 they behave like `P0` fields whose value is the same on every cell: the value is `e_c` for basis component `c`, the
 gradient is zero, and on interior facets `jump(λ) = 0` and `avg(λ) = λ`. They take neither `dirichlet` nor
 `dg = true`. Their row and column in a matrix are dense. They have no dof points, so [`interpolate!`](@ref) leaves them
@@ -126,7 +151,7 @@ getindex(uh::FEFunction{<:Tuple}, i::Integer) = FEFunction(uh.fields[i], view(uh
 Nodal interpolation of `f(x)` into `uh` (`P0`: at centroids). `f` returns a scalar or `SVector` (one entry per
 component); for field tuples it returns a tuple with one such value per field. Returns `uh`.
 
-Global constant fields ([`R`](@ref P0)) have no dof points: their coefficients are left unchanged (in a tuple, give any
+Global constant fields ([`R`](@ref)) have no dof points: their coefficients are left unchanged (in a tuple, give any
 value for them, e.g. `0.0`; it is ignored). Set them directly, e.g. `uh[3].u .= 1`.
 
 `dofs` restricts the interpolation to a collection of dofs (indices into `uh.u`); the other coefficients are left

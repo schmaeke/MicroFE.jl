@@ -328,6 +328,9 @@ end
     # sparsity covers the boundary by default, with the same entries
     @test length(sparsity(u, u).maps[2][2]) == 9 * count(f -> f[2] < 1, m.fcell)
     @test sparsity(u, u).matrix == sparsity(u, u; on = (Cells(), Interior())).matrix
+    # a single domain is the same as a tuple of one
+    S₁, S₂ = sparsity(u, u; on = Boundary()), sparsity(u, u; on = (Boundary(),))
+    @test S₁.matrix == S₂.matrix && S₁.maps == S₂.maps
     # clear errors: fields on different meshes, an integrand without the point record, terms without the trial argument
     w = Field(cubemesh(0:0.25:1, 0:0.5:1), P1)
     @test_throws "same mesh" assemble((a, b, _) -> a * b, u, w)
@@ -337,6 +340,15 @@ end
     @test_throws "without the trial" assemble((a, b, _) -> a * b + b, u, u)
     @test_throws "without the trial" assemble((a, b, _) -> exp(a) * b, u, u; on = Boundary())
     @test_throws "without the trial" assemble(((a, p), (b, q), _) -> a * b + q, (u, Field(m, P0)), (u, Field(m, P0)))
+    # integrands return numbers: vector results are an error in vector forms and 0-forms, which names the R idiom
+    U = Field(m, P1, 2)
+    @test_throws "must return a number" assemble((v, _) -> v, U)
+    @test_throws "Field(mesh, R, C)" assemble((g, _) -> g, FEFunction(U))
+    @test_throws "must return a number" assemble((g, v, _) -> g * v, FEFunction(U), u)
+    # the R idiom itself: the integrals of the components in one sweep
+    @test assemble((g, v, _) -> g ⋅ v, interpolate!(FEFunction(U), x -> SA[x[1], 2.0]), Field(m, R, 2)) ≈ [0.5, 2.0]
+    # operations on the Zero() of an inactive field get a hint
+    @test_throws "inactive" assemble(((a, p), (b, q), _) -> SA[a, p] ⋅ SA[b, q], (u, Field(m, P1)), (u, Field(m, P1)))
 end
 
 # a reference without threads: loc! over all selected items (r = nothing: all test leaves); args as in run!
