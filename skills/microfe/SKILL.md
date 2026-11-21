@@ -164,6 +164,11 @@ writevtk("poisson", mesh; u = uh)                              # poisson.vtu for
   `tol/8`, or cells flip back and forth), and adapt every few steps: `coarsen` undoes at most one bisection per call,
   so the mesh lags behind a spreading solution if you adapt rarely. Indicators like `h |[∂u/∂n]|²` are absolute: scale
   `tol` with the size of the solution if it decays and you want a fixed relative accuracy.
+- **Metric remeshing (anisotropic):** with SimplexAdapt.jl loaded (`using MicroFE, SimplexAdapt`; it is a separate
+  package, ask before adding it), `newmesh, map = adapt(mesh, M)` remeshes to a metric `M` (one SPD `SMatrix{d,d}` per
+  vertex), keeping tags, names and boundary geometry; `transfer(uh, map)` interpolates (the meshes are not nested).
+  Move toward a target in steps: `adapt(mesh, limit_metric(target, implied_metric(mesh.x, mesh.cells)))`, repeated.
+  Only `d`-simplices in `ℝ^d`, `d ≥ 2`, not periodic. `?adapt` has the details.
 
 ## Post-processing
 

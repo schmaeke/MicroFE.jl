@@ -6,8 +6,8 @@ MicroFE.jl is a code-golf finite element library (P0/P1/R on simplices of any di
 - **Always**, before writing code: the sections "Score", "Code", "Performance" and "Acceptance gates" (short).
 - **For the files you touch:** the "Architecture" table, "Data layout" (the shared contract), and the subsection of your
   area: "Assembly" (`assembly.jl`, `shapes.jl`), "Quadrature", "Refinement and coarsening" (`refine.jl`, mesh
-  construction), "Periodic meshes" (`periodic`, `coords`, anything gathering cell coordinates), "Other internals"
-  (`evaluate`, `io.jl`).
+  construction), "Metric remeshing" (`ext/MicroFESimplexAdaptExt.jl`, non-nested `transfer`), "Periodic meshes"
+  (`periodic`, `coords`, anything gathering cell coordinates), "Other internals" (`evaluate`, `io.jl`).
 - **For planning:** "Roadmap".
 - User-facing behavior is in the docstrings of `src/`; the examples in `examples/` show typical use.
 

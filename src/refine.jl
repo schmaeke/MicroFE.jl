@@ -135,14 +135,27 @@ On a section, `P1` values (continuous or not) are the linear function of the cel
 vertices, which is exact; `P0` and `R` values are copied. Discontinuous fields take the values of the cell on the side
 `φ < 0` on facets in the level set (see [`slice`](@ref)).
 
+Between meshes that are not nested, such as a mesh and its remeshing by `SimplexAdapt.adapt` (the extension for
+SimplexAdapt.jl), `map` is the one returned with the new mesh, or `(; mesh)` for any other mesh whose cells lie in the
+mesh of `uh` (up to a relative tolerance of `1e-10`, see [`evaluate`](@ref)). Values are then taken from
+[`evaluate`](@ref) on the old mesh:
+- continuous `P1`: the values at the new vertices (interpolation; exact for functions linear on the old mesh);
+- discontinuous `P1` and `P0`: the local L2 projection onto the polynomials of each new cell, with the integrals
+  computed by the quadrature rule of the keyword `degree` (default 2: the `N` points of the positive degree-2 rule; P1
+  then interpolates at them). It reproduces functions linear (`P0`: constant) on each new cell, and keeps integrals up
+  to the quadrature error over the old cells that the new cell cuts (exact conservation would need the intersections
+  of the cells);
+- `R`: the same constant.
+
 `X` are the fields on the new mesh (a field or tuple matching `uh`). By default they are rebuilt with the same
 element, components, continuity and Dirichlet specification (re-evaluated on the new mesh; on a section without
 Dirichlet conditions); pass `X` to change them.
 """
-function transfer(uh, r, X = rebuild(uh.fields, r))
+function transfer(uh, r, X = rebuild(uh.fields, r); degree = 2)
     vh = FEFunction(X)
     map(fields(uh.fields), fields(X), offsets(uh.fields), offsets(X)) do Y, Z, o, q
         m, U = Y.mesh, c -> uh.u[o .+ Y.dofs[c]]
+        haskey(r, :parent) || haskey(r, :children) || return remap!(vh.u, q, Z, FEFunction(Y, view(uh.u, o .+ (1:Y.n))), Val(degree))
         for (e, p) in enumerate(haskey(r, :parent) ? r.parent : r.children)
             # (the old cells unwrapped near the new one, on periodic meshes; section vertices lifted back to ℝ^D)
             xs = get(r, :lift, identity).(coords(Z.mesh, e))
@@ -151,6 +164,22 @@ function transfer(uh, r, X = rebuild(uh.fields, r))
         end
     end
     vh
+end
+
+# transfer between meshes that are not nested: writes the dofs of field Z (offset q) into u from the values F of yh (on the
+# old mesh) at points of each new cell. Continuous P1: the cell's vertices, whose values are its dofs. Otherwise the Q points
+# λs of the degree-p rule and the discrete local L2 projection U = F W Bᵀ (B W Bᵀ)⁻¹ = F T per component, with W the
+# weights and B the basis at the points (rows; P0 and R: B = 1); T is the same for all cells.
+function remap!(u, q, Z::Field{K,C,G}, yh, ::Val{p}) where {K,C,G,p}
+    K < 0 && return u[q .+ (1:C)] .= yh.u
+    m = Z.mesh
+    λs, ws = rule(Val(length(eltype(m.cells))), Val(p))
+    B, Q = K > 0 ? reduce(hcat, λs) : ones(SMatrix{1,length(ws)}), length(ws)
+    T, v = (ws .* B') / (B * (ws .* B')), K > 0 && !G
+    F = evaluate(yh, v ? m.x : [reduce(hcat, coords(m, e)) * λ for e in eachindex(m.cells) for λ in λs])
+    for (e, d) in enumerate(Z.dofs)
+        u[q .+ d] = vec(reduce(hcat, map(SVector{C}, F[v ? m.cells[e] : Q * (e - 1) .+ SOneTo(Q)])) * (v ? I : T))
+    end
 end
 
 # the fields of `transfer` on the mesh of r (sections: without Dirichlet conditions, whose selectors refer to the cut mesh)

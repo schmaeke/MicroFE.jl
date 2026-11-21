@@ -12,9 +12,11 @@ SparseArrays = "2f01184e-e22b-5df5-ae63-d93ebab69eaf"
 StaticArrays = "90137ffa-7385-5640-81b9-e52037218182"
 
 [weakdeps]
+SimplexAdapt = "f43605f2-6a53-46c0-aae7-75e1b793f14c"
 WriteVTK = "64499a7a-5c06-52f2-abe2-ccb03c286192"
 
 [extensions]
+MicroFESimplexAdaptExt = "SimplexAdapt"
 MicroFEWriteVTKExt = "WriteVTK"
 
 [compat]
@@ -23,14 +25,19 @@ ForwardDiff = "1"
 LinearAlgebra = "1"
 NearestNeighbors = "0.4"
 OhMyThreads = "0.8"
+SimplexAdapt = "0.1"
 SparseArrays = "1"
 StaticArrays = "1.9"
 WriteVTK = "1"
-julia = "1.10"
+julia = "1.12"
+
+[sources]
+SimplexAdapt = {path = "../SimplexAdapt.jl"}
 
 [extras]
+SimplexAdapt = "f43605f2-6a53-46c0-aae7-75e1b793f14c"
 Test = "8dfed614-e22c-5e08-85e1-65c5234f0b40"
 WriteVTK = "64499a7a-5c06-52f2-abe2-ccb03c286192"
 
 [targets]
-test = ["Test", "WriteVTK"]
+test = ["SimplexAdapt", "Test", "WriteVTK"]

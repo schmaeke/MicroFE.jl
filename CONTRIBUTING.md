@@ -12,7 +12,8 @@ included); `P0` (DG), `P1` (CG or DG per field) and `R` (global constants, e.g. 
 components and multi-field tuples; 0-, 1- and 2-forms on cells, interior and boundary facets; residuals with exact
 ForwardDiff Jacobians; strong Dirichlet conditions (CG only; weak ones are user forms); Kuhn box meshes, Gmsh import,
 periodic meshes, submeshes and boundary meshes; sections by hyperplanes and level sets (e.g. space-time meshes at an
-instant); conforming bisection refinement, coarsening and field transfer; VTK output (extension, `d ≤ 3`; larger meshes
+instant); conforming bisection refinement, coarsening and field transfer; metric remeshing through SimplexAdapt.jl (extension,
+`d = D ≥ 2`, not periodic) and field transfer between non-nested meshes; VTK output (extension, `d ≤ 3`; larger meshes
 as sections); threading of all assembly.
 
 **Out of scope:** solvers, preconditioners and time integrators (we provide matrices, residuals, Jacobians, dof sets and
@@ -34,10 +35,10 @@ block ranges), hanging nodes, distributed memory.
 - **Internals** may be terse: short local names, comprehensions, broadcasting, dispatch, `Val` and static sizes. Never
   golf in a way that costs type stability or speed.
 - **Use packages instead of reimplementing.** Allowed: Julia stdlibs, StaticArrays, ForwardDiff, FastGaussQuadrature,
-  NearestNeighbors, OhMyThreads, and (extensions only) WriteVTK. Finite element, mesh or assembly frameworks (Ferrite,
+  NearestNeighbors, OhMyThreads, and (extensions only) WriteVTK and SimplexAdapt. Finite element, mesh or assembly frameworks (Ferrite,
   Gridap, …) are banned from `src/` and `ext/`; Ferrite appears only in `bench/` as the reference.
 - Dependency changes (`[deps]`, `[compat]`) are decided by the maintainers: propose them with a reason.
-- Develop with Julia 1.13; `compat` allows 1.10.
+- Develop with Julia 1.13; `compat` allows 1.12. SimplexAdapt comes from `[sources]` (a path next to this repository).
 
 ## Performance
 
@@ -77,6 +78,7 @@ Every change must meet these before it is merged:
 | `solve.jl` | `solve!` (Dirichlet elimination) |
 | `io.jl` | `readmesh` (Gmsh msh 4.1 ASCII) |
 | `ext/MicroFEWriteVTKExt.jl` | `writevtk` |
+| `ext/MicroFESimplexAdaptExt.jl` | `SimplexAdapt.adapt(mesh, metric)` |
 
 ### Data layout
 
@@ -167,7 +169,11 @@ numbers are the printed pages of DGS. Sources in detail: `LITERATURE.md`.
 - **Transfer:** after refinement P1 interpolation, P0/R copy. After coarsening CG P1 keeps vertex values; DG P1 and P0
   take the local L2 projection onto the merged cell (keeps cell integrals, reproduces linear functions); R unchanged.
   On a section (`map.lift` inserts the cut coordinate again) P1 is the cut cell's linear function at the section
-  vertices, P0/R copy, and fields are rebuilt without Dirichlet conditions.
+  vertices, P0/R copy, and fields are rebuilt without Dirichlet conditions. A map without `parent` or `children` (from
+  `adapt`, or `(; mesh)`) is a mesh that is not nested: CG P1 takes the values at the new vertices from `evaluate`, DG
+  P1 and P0 the discrete local L2 projection at the points of a rule of degree `degree` (one matrix `T` for all cells,
+  since it depends on the barycentric points only), R copies. Integrals are kept only up to that quadrature error;
+  exact conservation would need a supermesh.
 - **Guarantees** (DGS, for `d = D ≥ 2`): termination (Thm 7a), at most `d!·d·2^(d-2)` similarity classes per initial
   cell (Thm 7b, from Arnold, Mukherjee, Pouly 2000, Thm. 4.5), closure estimate (Thm 8, with a constant that grows with
   the number of colors). The rule is combinatorial, so it applies unchanged to `d = 1` and to embedded meshes, where
@@ -189,6 +195,22 @@ non-periodic meshes pay nothing.
   per-cell points. Sections cut the unwrapped edges and are periodic again: `k => c` drops row `k` of `A` (which must
   be zero, checked), level sets keep the lattice.
 - `cubemesh(…; periodic)` keeps the parity coloring only if every periodic direction has an even number of intervals.
+
+### Metric remeshing (SimplexAdapt extension)
+
+- `adapt(mesh, metric)` is a method of `SimplexAdapt.adapt` (not exported by MicroFE, so `using MicroFE, SimplexAdapt`
+  has one `adapt`) and returns `(mesh, map)` like `refine`, with `map = (; mesh, stats)` for `transfer`.
+- Input: cells, cell tags, boundary facets with their tags. SimplexAdapt rejects tags on interior facets and keeps the
+  interfaces between cell tags instead, so an interior tag must mark a whole interface `(a, b)`, `a ≠ b` (checked, as
+  Gmsh interface groups do); the new mesh's interface facets get the tag of their interface again.
+- Boundary tags are not split into planar patches although SimplexAdapt's docstring asks for planar tags: its
+  conservation check (volume per cell tag, measure per surface, relative `1e-10`) already rejects every operation that
+  changes the geometry. Measured on 2026-11-21: a single tag over the L-shape's 6 (2D) or 8 (3D) planes gives the same
+  meshes as one tag per plane (cells within 2 %, quasi-unit edges and minimum quality equal), with all boundary
+  vertices on the planes and the re-entrant corner kept; curved Gmsh boundaries and interfaces keep their polygon.
+  Patches would cost tokens and, on curved boundaries, one surface per facet (SimplexAdapt's per-candidate work grows
+  with the number of surfaces).
+- The result is a new `Mesh` (renumbered, greedy coloring, `gen = 0`): bisection restarts from it.
 
 ### Other internals
 
