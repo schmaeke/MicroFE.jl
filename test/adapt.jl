@@ -93,10 +93,10 @@ end
     @test maximum(i -> norm(v[i][1] - SA[f(ys[i]), -f(ys[i])]), eachindex(ys)) < 1e-12        # P1: linear functions exact
     @test maximum(i -> abs(v[i][2] - f(ys[i])), eachindex(ys)) < 1e-12                        # DG P1
     @test all(==(2), vh[3].u) && vh[4].u == [7, -1]                                           # P0 constants, R
-    # P0 of a non-constant function: the integral kept up to the quadrature error, smaller with a higher degree
+    # P0 of a non-constant function: the integral kept up to the quadrature error (the old function jumps inside the new
+    # cells, so a higher degree does not reliably reduce it)
     ∫(w) = assemble((u, _) -> u, w)
-    e2, e6 = (abs(∫(transfer(uh, r; degree = p)[5]) - ∫(uh[5])) for p in (2, 6))
-    @test e2 < 1e-2 * ∫(uh[5]) && e6 < e2
+    @test all(p -> abs(∫(transfer(uh, r; degree = p)[5]) - ∫(uh[5])) < 1e-2 * ∫(uh[5]), (2, 6))
     # to any mesh inside the old one: (; mesh)
     o = cubemesh(ntuple(_ -> range(0, 1, 4), d)...)
     wh = transfer(uh[2], (; mesh = o), Field(o, P1; dg = true))
