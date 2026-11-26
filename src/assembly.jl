@@ -90,6 +90,26 @@ constant (a literal) for type stability.
   `β ⋅ n > 0 ? inside(u) : outside(u)`: for a basis argument one side is `Zero()`, so the branch returns different
   types, and assembly allocates and runs about 20× slower.
 - `f` runs inside threaded loops and must not call BLAS or other multithreaded code.
+- Every call checks that assembly does not allocate: it measures the allocations of the second selected cell or facet
+  of the loop (the first may compile code), at the cost of two counter reads and with bitwise the same result. If it
+  allocates, a warning (once per integrand and domain in a session) gives the bytes per cell or facet and the methods
+  of the integrand with their locations. Results are correct, but assembly is several times slower (a compressible
+  Navier–Stokes residual in one integrand: 1.9 MB per cell, 7× slower). There are two causes:
+  - The integrand is not inferred and runs by dynamic dispatch. Besides the causes above, inference gives up on very
+    large integrands, and it can also fail in helper functions shared by several integrands, depending on what else was
+    compiled in the session: the same integrand may be fast in a fresh session and slow after another one. Remedies:
+    split a large integrand into several `assemble!` or `linearize!` calls into the same matrix and vector (one per
+    term or domain), put `@noinline` on large helper functions so that each is inferred on its own, and run from a
+    fresh session.
+  - The integrand is inferred but creates heap arrays: `Vector`s, such as from broadcasting a point or gradient with a
+    range or a `Vector` (`x .* (1:2)`, `sinpi.(x .+ (0:d-1) ./ 4)`), from `collect`, `[a, b]` or `zeros(n)` (the
+    compiler removes some of these allocations, but not all). Remedies: static arrays (`SA[a, b]`, `SVector{d}(…)`),
+    tuples, `ntuple`, or reductions over generators and ranges (`prod(k -> sinpi(x[k] + (k - 1) / 4), 1:d)`).
+  The check counts the allocations of all threads, so tasks of your own that allocate on other threads at the same
+  time give false alarms. There is no switch to turn it off. To silence the warning, use the standard logging tools:
+  run the calls in `Logging.with_logger(Logging.NullLogger()) do … end` (which silences all messages in the block), or
+  under a logger that drops messages with `_module == MicroFE` (MicroFE warns about nothing else), such as
+  `EarlyFilteredLogger` of LoggingExtras.jl.
 
 Matrices get a plain `SparseMatrixCSC{Float64,Int}` with the pattern of `sparsity(trial, test; on = (on,))`, filled by
 searching each column; for repeated assembly build a [`sparsity`](@ref) pattern once and use [`assemble!`](@ref).
@@ -111,7 +131,8 @@ Add the form of [`assemble`](@ref) to `A` and return `A`. `A` is
 - any other `SparseMatrixCSC` whose pattern contains all entries (each entry is searched in its column),
 - a vector, or a number (then the sum is returned).
 A missing entry is an error. Allocation-free on one thread (apart from selectors); on several threads, task spawning
-allocates a little.
+allocates a little. A warning that assembly allocates means that the integrand is not inferred or creates heap arrays:
+see "Performance" in [`assemble`](@ref).
 """
 Base.@constprop :aggressive function assemble!(A, f::F, args...; on = Cells(), degree = (s = sum(deg, args); A isa Number ? 2s + 2 : s)) where {F}
     s = run!(A isa AbstractMatrix ? A : nothing, A isa AbstractVector ? A : nothing, f, A isa AbstractMatrix ? vr(args) : args, on, Val(degree))
@@ -295,6 +316,8 @@ In-place [`linearize`](@ref): adds the Jacobian to `J` and the residual to `r`, 
 J = sparsity(X, X); r = zeros(size(J, 1))
 fill!(nonzeros(J), 0); fill!(r, 0); linearize!(J, r, f, uh, X)
 ```
+Large residuals are best split into several `linearize!` calls; a warning that assembly allocates means that the
+integrand is not inferred or creates heap arrays (see "Performance" in [`assemble`](@ref)).
 """
 Base.@constprop :aggressive function linearize!(J, r, f::F, uh, args...; on = Cells(), degree = sum(deg, (uh, args...))) where {F}
     run!(J, r, f, (FEFunction(uh.fields, Some(uh.u)), args...), on, Val(degree))
@@ -383,24 +406,81 @@ function run!(A, b, f::F, args, d, p, m = msh(args[1])) where {F}
     # a Pattern of these spaces scatters through its map of this domain kind (an empty one for other spaces)
     M = A isa Pattern && (J = A.maps[d isa Cells ? 1 : d isa Boundary ? 2 : 3];
         (A.matrix, map(fs, filter(a -> !(a isa FEFunction) || a.u isa Some, args)) === A.spaces ? J[1] : Int32[], J[2:3]...))
-    g(Q) = i -> keep(m, d, S, i) ? (P = M isa Tuple ? (M..., i) : A; loc!(P, b, f, args, item(m, d, i, p), something(Q, (P, b)))) : 0.0
+    l(i) = keep(m, d, S, i)
+    g(Q) = i -> l(i) ? (P = M isa Tuple ? (M..., i) : A; loc!(P, b, f, args, item(m, d, i, p), something(Q, (P, b)))) : 0.0
     # matrix forms must be bilinear: on the first item, the vector form with a zero trial function must vanish
-    A === nothing || b !== nothing || (i = findfirst(i -> keep(m, d, S, i), I)) === nothing ||
+    A === nothing || b !== nothing || (i = findfirst(l, I)) === nothing ||
         loc!(nothing, Chk(), f, map(a -> a isa FEFunction && a.u isa Some ? FEFunction(a.fields, Chk()) : a, args), item(m, d, i, p))
-    n < 2 && return sum(g(nothing), I; init = 0.0)
+    # the allocation check (see aw) evaluates the first two selected items, and the loop (see tk) goes on after them
+    n < 2 && return tk(g(nothing), (I,), aw(_ -> g(nothing), l, (((I,),),), f, d)[3])
     # Entries that every item writes to (see loc!) are summed by each task in its own dense windows over the rows r and
     # columns c of the R fields, and added after the colors.
     r, c = rg(bas(args)), rg(filter(a -> a isa FEFunction && a.u isa Some, args))
-    W = [(w(r, c), w(r)) for _ in 1:n]
-    for k in colors(m, d)
+    W, K = [(w(r, c), w(r)) for _ in 1:n], colors(m, d)
+    # threaded, the check runs on the first task u with two selected items in the first color j with selected items: no
+    # item of an earlier color writes to the same entries, no other task of the color does, and each task has its own
+    # windows W[t]. Only that task goes on from the state z. (Integers u and j, not the task's view or `nothing`: a
+    # closure is typed by the values it captures, so that would compile the loop twice.)
+    j, u, z = aw(t -> g(W[t]), l, (OhMyThreads.chunks(k; n) for k in K), f, d)
+    for (q, k) in pairs(K)
         h = OhMyThreads.chunks(k; n)
-        s += OhMyThreads.tmapreduce(t -> sum(e -> sum(g(W[t]), e; init = 0.0), h[t]; init = 0.0), +, 1:length(h))
+        s += OhMyThreads.tmapreduce(t -> tk(g(W[t]), h[t], q == j && t == u ? z : z0), +, 1:length(h))
     end
     for ((U,), (V,)) in W
         b === nothing || (b[r] .+= V)
         A === nothing || ((A isa Pattern ? A.matrix : A)[r, c] .+= U)
     end
     s
+end
+
+# The loop of one task: the sum of g over the items of its blocks H (lists of items) in order, the left fold over the
+# block sums that `sum(e -> sum(g, e; init = 0.0), H; init = 0.0)` is, from the state (b, p, s, r) on: the items up to
+# item p of block b are done, s is the sum of the blocks before b and r that of block b so far. z0 is the start. The
+# serial loop is the single block I.
+const z0 = (1, 0, 0.0, 0.0)
+function tk(g, H, (b, p, s, r))
+    for c in b:length(H)
+        c > b && (s += r; r = 0.0)
+        for q in (c > b ? 1 : p + 1):length(H[c])
+            r += g(H[c][q])
+        end
+    end
+    s + r
+end
+
+# The allocation check. K holds colors, each a list of tasks, each a list of blocks of items (serially one color of one
+# task, the block I). In the first color with items with l(i), on its first task t = H with two of them (item p of block
+# b and item y, q of block c), it evaluates both with g(t) as the loop of tk would: the first compiles what is
+# dispatched at run time, the allocations of the second are measured (two counter reads; all threads count, but no task
+# of this call runs yet). It returns the color j, the task t and the state for tk to go on from (0, 0 and z0 if that
+# color has no task with two). The other items before them give 0.0 without effects, and adding +0.0 to a sum that
+# starts from +0.0 is exact, so the partial sums of the state (s = v if b < c; `false * v === 0.0`) are bitwise those of
+# the loop: results are bitwise those without the check, and the hot loop is unchanged (skipping the two items in the
+# loop by comparing each item with them made threaded linearize! 6 % slower). The item type is that of the loop, so
+# both run the same compiled code. The selector is not measured: it ran before, l only looks it up. `F` forces
+# specialization (f is only passed on): without, a closure that captures data is boxed on every call.
+function aw(g, l, K, f::F, d) where {F}
+    for (j, C) in enumerate(K)
+        o = false
+        for (t, H) in enumerate(C)
+            b = p = 0
+            for (c, e) in pairs(H), (q, y) in pairs(e)
+                l(y) || continue
+                b < 1 && ((b, p) = (c, q); continue)
+                v = 0.0 + g(t)(H[b][p])
+                a = @allocated w = g(t)(y)
+                # once per integrand type and domain (the logger keeps the count)
+                a > 0 && @warn """Assembly on $(nameof(typeof(d))) allocates $a bytes per $(d isa Cells ? "cell" : "facet"): the integrand \
+                    is not inferred and runs by dynamic dispatch, or it creates heap arrays (a `Vector`, such as from broadcasting \
+                    with a range, from `collect` or `[a, b]`). Either way, assembly is several times slower. Causes and remedies: \
+                    "Performance" in the docstring of `assemble`. The integrand: $(methods(f))""" _id = (typeof(f), typeof(d)) maxlog = 1
+                return j, t, (c, q, (b < c) * v, (b == c) * v + w)
+            end
+            o |= b > 0
+        end
+        o && break
+    end
+    0, 0, z0
 end
 
 # global dofs of the R fields of the argument in t (an empty tuple or one argument), as one range

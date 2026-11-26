@@ -320,6 +320,96 @@ end
     @test Threads.nthreads() > 1 ? all(<(200_000), al) : all(==(0), al)
 end
 
+# a non-const global: untyped, so an integrand capturing it allocates
+untypedscale = 2.0
+@testset "allocation check" begin
+    m = cubemesh(6, 5)
+    u, Q = Field(m, P1), (Field(m, P1), Field(m, R))
+    uh, qh = FEFunction(u, sin.(1:u.n)), FEFunction(Q, cos.(1:ndofs(Q)))
+    bad(w, v, _) = untypedscale * ∇(w) ⋅ ∇(v)
+    badf(w, v, (; n)) = untypedscale * jump(w) * jump(v)
+    good(w, v, _) = 2.0 * ∇(w) ⋅ ∇(v)
+    # an allocating integrand warns once per integrand and domain, on cells and facets, with selectors, and names its
+    # methods (all of them) with their locations
+    A, b = sparsity(u, u), zeros(u.n)
+    @test_logs (:warn, r"on Cells allocates \d+ bytes per cell: .*The integrand: # 1 method.*bad.*\.jl:\d+"s) (assemble!(A, bad, u, u); assemble!(A, bad, u, u))
+    @test_logs (:warn, r"on Interior allocates \d+ bytes per facet: .*badf"s) linearize!(A, b, badf, uh, u; on = Interior(x -> x[1] > 0.4))
+    @test_logs (:warn, r"Assembly on Boundary allocates") assemble((w, _) -> untypedscale * w^2, uh; on = Boundary())
+    @test_logs (:warn, r"allocates") assemble(((v, k), _) -> untypedscale * (v + k), Q)
+    two(w, v, _) = untypedscale * w * v
+    two(w, v) = w * v
+    @test_logs (:warn, r"# 2 methods.*two"s) assemble!(b, two, uh, u)
+    # inferred integrands that create heap arrays allocate too: an SVector broadcast with a range is a Vector (here in 1D,
+    # where the compiler does not remove it), a reduction over the range is not
+    m1, d = cubemesh(8), 1
+    u1 = Field(m1, P1)
+    u1h = FEFunction(u1, sin.(1:u1.n))
+    @test_logs (:warn, r"allocates") assemble!(zeros(u1.n), (w, v, (; x)) -> prod(sinpi.(2 .* x .+ (0:d-1) ./ 4)) * w * v, u1h, u1)
+    @test_logs assemble!(zeros(u1.n), (w, v, (; x)) -> prod(k -> sinpi(2x[k] + (k - 1) / 4), 1:d) * w * v, u1h, u1)
+    # clean integrands don't: matrices, vectors, scalars, Jacobians, R fields, mesh integrals, selectors
+    @test_logs assemble!(A, good, u, u)
+    @test_logs assemble!(b, (w, v, _) -> w * v, uh, u)
+    @test_logs assemble!(0.0, (w, _) -> w^2, uh)
+    @test_logs linearize!(A, b, (w, v, (; n)) -> avg(w)^2 * jump(v) * n[1], uh, u; on = Interior())
+    @test_logs linearize(((w, a), (v, k), _) -> (w^2 + a) * (v + k), qh, Q)
+    @test_logs assemble(p -> p.h, m; on = Boundary("x1-"))
+    @test_logs assemble((w, v, _) -> w * v, u, u; on = Cells(x -> x[1] < 0.5))
+    # the check itself allocates nothing, also for integrands that capture data (a closure passed on unspecialized is boxed)
+    β = SA[1.0, 0.5]
+    cap(w, v, _) = (β ⋅ ∇(w)) * v
+    capf(w, v, (; n)) = (β ⋅ n) * avg(w) * jump(v)
+    capb(w, v, (; n)) = (β ⋅ n) * w * v
+    Threads.nthreads() == 1 && @test (nallocs(A -> assemble!(A, cap, u, u), A), nallocs(A -> assemble!(A, capf, u, u; on = Interior()), A),
+                                      nallocs((A, b) -> linearize!(A, b, capb, uh, u; on = Boundary()), A, b)) == (0, 0, 0)
+    # fewer than two selected items (here one): nothing is measured
+    @test_logs assemble!(b, (w, v, _) -> untypedscale * w * v, uh, u; on = Cells(x -> x[1] < 0.1 && 0.1 < x[2] < 0.2))
+    @test iszero(assemble(bad, u, u; on = Cells(x -> false)))
+    # Bitwise the results of the loop without the check, also when it warns. On one thread: against the plain loop over
+    # all items in mesh order, with the internals of run!.
+    function plain(A, b, f, args, d, p)
+        S = MicroFE.msk(m, d)
+        sum(i -> MicroFE.keep(m, d, S, i) ? loc!(A, b, f, args, item(m, d, i, p)) : 0.0, eachindex(d isa Cells ? m.cells : m.fcell); init = 0.0)
+    end
+    function runs(f, on, ref = nothing)
+        P, c, C = sparsity(u, u; on = (on,)).matrix, zeros(u.n), zeros(u.n)
+        if ref === nothing
+            linearize!(P, c, f, uh, u; on, degree = 2)
+            assemble!(C, f, uh, u; on, degree = 2)
+            P, c, C, assemble(f, uh, uh; on, degree = 2)
+        else
+            ref(P, c, f, (FEFunction(uh.fields, Some(uh.u)), u), on, Val(2))
+            ref(nothing, C, f, (uh, u), on, Val(2))
+            P, c, C, ref(nothing, nothing, f, (uh, uh), on, Val(2))
+        end
+    end
+    nl(w, v, _) = (1 + w^2) * ∇(w) ⋅ ∇(v) + exp(w) * v
+    nlf(w, v, (; n)) = (1 + avg(w)^2) * jump(v) * n[1] + jump(w) * jump(v)
+    nlb(w, v, (; n)) = w^2 * v * n[2] + w * v
+    bits(x) = x isa Number ? reinterpret(UInt64, x) : x isa SparseMatrixCSC ? bits(nonzeros(x)) : reinterpret(UInt64, x)
+    cases = ((nl, Cells()), (bad, Cells()), (nl, Cells(x -> x[2] > 0.3)), (bad, Cells(x -> x[1] > 0.7 && x[2] < 0.3)), (nlf, Interior()),
+             (badf, Interior()), (nlf, Interior(x -> x[1] > 0.5)), (nlb, Boundary()), (nlb, Boundary("x2+")))
+    for (f, on) in cases
+        r = f === bad || f === badf ? (@test_logs (:warn, r"allocates") match_mode = :any runs(f, on)) : (@test_logs runs(f, on))
+        Threads.nthreads() == 1 && @test map(bits, r) == map(bits, runs(f, on, plain))
+    end
+    # The split of the loop, on any number of threads: colors of tasks of blocks of items, the first two selected items
+    # in the same block, in different blocks, in the first task or a later one, in a later color; none with a color
+    # before that has selected items but no task with two. Every item is evaluated once, and the sums of the tasks are
+    # bitwise the left folds over the block sums.
+    K = ((([1, 2, 3], [4, 5]), ([6], [7, 8])), (([9, 10],), ([11], [12, 13, 14])))
+    vs = [x * 10.0^k for (x, k) in zip(randn(14), rand(-8:8, 14))]
+    for (sel, ju) in (([2, 3], (1, 1)), ([3, 4, 9], (1, 1)), ([5, 7, 8], (1, 2)), ([9, 10], (2, 1)), ([10, 12, 13], (2, 2)), ([11, 12], (2, 2)), ([12, 14], (2, 2)),
+                      ([6, 9, 10], (0, 0)), ([4], (0, 0)), (Int[], (0, 0)), (collect(1:14), (1, 1)))
+        l(i) = i in sel
+        n = zeros(Int, 14)
+        g(i) = l(i) ? (n[i] += 1; vs[i]) : 0.0
+        j, t, z = @test_logs MicroFE.aw(_ -> g, l, K, g, Cells())
+        @test (j, t) == ju
+        s = [MicroFE.tk(g, H, (q, k) == (j, t) ? z : MicroFE.z0) for (q, C) in pairs(K) for (k, H) in pairs(C)]
+        @test n == l.(1:14) && bits(s) == bits([sum(e -> sum(i -> l(i) ? vs[i] : 0.0, e; init = 0.0), H; init = 0.0) for C in K for H in C])
+    end
+end
+
 @testset "assembly API: mesh integrals, default degrees, do-blocks, errors" begin
     m = cubemesh(0:0.25:1, 0:0.5:1)
     u = Field(m, P1)

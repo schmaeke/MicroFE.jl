@@ -10,7 +10,7 @@ pd(x, ks) = norm([k in ks ? x[k] - round(x[k]) : x[k] for k in eachindex(x)])
 # L2 error of the periodic Poisson problem -Δu = f on the unit torus with mean zero (enforced by an R multiplier)
 function torus(n, d)
     m = cubemesh(ntuple(_ -> n, d)...; periodic = 1:d)
-    u(x) = prod(sinpi.(2 .* x .+ (0:d-1) ./ 4))
+    u(x) = prod(k -> sinpi(2x[k] + (k - 1) / 4), 1:d)   # not broadcast with a range: that is a Vector, and allocates
     f(x) = 4π^2 * d * u(x)
     X = (Field(m, P1), Field(m, R))
     A = assemble(((u, λ), (v, μ), _) -> ∇(u) ⋅ ∇(v) + λ * v + μ * u, X, X)

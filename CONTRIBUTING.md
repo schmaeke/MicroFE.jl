@@ -118,6 +118,24 @@ Every change must meet these before it is merged:
   must vanish (a per-entry check in the hot loop cost 17 %). Integrand results must be numbers: `sc` dispatches on the
   result type, so the check costs nothing in the loop. `MethodError`s from integrands get hints registered in `__init__`
   (a missing point record; operations on the `Zero()` of an inactive field), which cost nothing either.
+- Allocation check, on every call (`aw`): integrands that are not inferred, or that create heap arrays, are otherwise
+  silent (correct but several times slower), and inference failures depend on what was compiled before in the
+  session, so `Core.Compiler.return_type` of the integrand is not a reliable test, only a measurement is. The loop of a
+  task is `tk`, the left fold over its blocks (the serial loop is one block), which goes on from a state (block, item,
+  partial sums). `aw` evaluates the first two selected items in loop order as that loop would (the first compiles what
+  is dispatched at run time), measures the second with `@allocated` (two counter reads), and returns the state after
+  it. The items before them give `0.0` without effects, so results are bitwise those without the check, and the hot
+  loop has no per-item test (skipping the two items by comparing every item with them cost 6 % in threaded
+  `linearize!`). Threaded, the two items are those of the first task with two selected items in the first color with
+  selected items: no item of an earlier color and no other task of that color writes to the same entries or windows.
+  The loop identifies that task by integers: a closure is typed by the values it captures, and a capture that is a view
+  or `nothing` compiled the threaded loop twice. The check costs about 6 % of the compile time of an integrand.
+- The warning fires once per integrand type and domain (`maxlog`, `_id`) and names both causes and their remedies.
+  There is no switch to turn the check off: it costs two counter reads per call, the cases where it is wrong (tasks of
+  the user allocating on other threads during the measurement) or not wanted (integrands that allocate on purpose)
+  cost one message per integrand and domain, and the standard logging tools filter it (`with_logger`, or a logger that
+  drops `_module == MicroFE`; documented in `assemble`). A public `Ref`, a keyword or a Preferences.jl setting would add
+  API, widen four signatures or add a dependency for that.
 - Test and trial partials are seeded directly from the shape tables, not as products of one-hot seeds (whose constant
   zeros IEEE rules keep). A jet-based kernel was measured on P1 and not adopted: at most 13 % faster, 10–35 % slower to
   compile, and it loses the bitwise symmetry of symmetric forms.
