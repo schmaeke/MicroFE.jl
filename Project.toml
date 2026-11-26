@@ -29,7 +29,7 @@ SimplexAdapt = "0.1"
 SparseArrays = "1"
 StaticArrays = "1.9"
 WriteVTK = "1"
-julia = "1.12"
+julia = "1.13"
 
 [sources]
 SimplexAdapt = {path = "../SimplexAdapt.jl"}

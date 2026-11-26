@@ -116,10 +116,10 @@ end
 γ(m::Mesh{D,N}, e) where {D,N} = N - 1 - (m.gen[e] - 1) % (N - 1)
 
 """
-    transfer(uh, map[, X]) -> FEFunction
+    transfer(uh, map[, X]; degree = 2) -> FEFunction
 
-Transfer `uh` to the mesh returned with `map` by [`refine`](@ref), [`coarsen`](@ref) or [`slice`](@ref). Multi-field
-functions transfer field by field.
+Transfer `uh` to the mesh returned with `map` by [`refine`](@ref), [`coarsen`](@ref), [`slice`](@ref) or
+`SimplexAdapt.adapt` (see below), or to any mesh inside the mesh of `uh`. Multi-field functions transfer field by field.
 
 After refinement, `P1` values (continuous or not) are the parent's linear function evaluated at the new vertices, which
 is exact (nested spaces); `P0` and `R` values are copied to the children.
@@ -142,9 +142,9 @@ mesh of `uh` (up to a relative tolerance of `1e-10`, see [`evaluate`](@ref)). Va
 - continuous `P1`: the values at the new vertices (interpolation; exact for functions linear on the old mesh);
 - discontinuous `P1` and `P0`: the local L2 projection onto the polynomials of each new cell, with the integrals
   computed by the quadrature rule of the keyword `degree` (default 2: the `N` points of the positive degree-2 rule; P1
-  then interpolates at them). It reproduces functions linear (`P0`: constant) on each new cell, and keeps integrals up
-  to the quadrature error over the old cells that the new cell cuts (exact conservation would need the intersections
-  of the cells);
+  then interpolates at them; `degree` is used only between meshes that are not nested). It reproduces functions
+  linear (`P0`: constant) on each new cell, and keeps integrals up to the quadrature error over the old cells that the
+  new cell cuts (exact conservation would need the intersections of the cells);
 - `R`: the same constant.
 
 `X` are the fields on the new mesh (a field or tuple matching `uh`). By default they are rebuilt with the same

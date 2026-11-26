@@ -9,8 +9,8 @@ using MicroFE: facetverts
 Remesh `mesh` with SimplexAdapt.jl so that its edges have about unit length in the Riemannian `metric`, one symmetric
 positive definite `d × d` matrix (`SMatrix` or `Matrix`) per vertex of `mesh.x` (see `SimplexAdapt.adapt` for the
 method, `frozen` vertices, `threads` and the options of the schedule). The new mesh has the cell tags, boundary facet
-tags and tag names of `mesh`, and pass `map` to [`transfer`](@ref) to move finite element functions to it (by
-interpolation and local projection, the meshes are not nested).
+tags and tag names of `mesh`. Pass `map` to [`transfer`](@ref) to move finite element functions to it (by
+interpolation and local projection, since the meshes are not nested).
 
 For meshes of `d`-simplices in `ℝ^d`, `d ≥ 2`, that are not periodic. Boundaries and interfaces between cell tags keep
 their geometry exactly: planar parts stay planar, also across ridges inside one tag, and curved ones keep the polygon of

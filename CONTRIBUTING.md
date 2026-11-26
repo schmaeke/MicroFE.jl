@@ -38,7 +38,8 @@ block ranges), hanging nodes, distributed memory.
   NearestNeighbors, OhMyThreads, and (extensions only) WriteVTK and SimplexAdapt. Finite element, mesh or assembly
   frameworks (Ferrite, Gridap, …) are banned from `src/` and `ext/`; Ferrite appears only in `bench/` as the reference.
 - Dependency changes (`[deps]`, `[compat]`) are decided by the maintainers: propose them with a reason.
-- Develop with Julia 1.13; `compat` allows 1.12. SimplexAdapt comes from `[sources]` (a path next to this repository).
+- Develop with Julia 1.13, which `compat` requires (on 1.12 inference, allocation and `periodic` tests fail).
+  SimplexAdapt comes from `[sources]` (a path next to this repository).
 
 ## Performance
 
