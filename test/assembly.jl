@@ -247,9 +247,23 @@ end
 end
 
 @testset "sparsity: pattern equals the plain union of item couplings" begin
-    using MicroFE: selectcells, selectfacets, offsets, fields
+    using MicroFE: selectcells, selectfacets, offsets, fields, comps
     # all (test dof, trial dof) pairs of the cells of each selected item, from the public dof tables
     dofs(X, cs) = [o + d for (Y, o) in zip(fields(X), offsets(X)) for c in cs for d in Y.dofs[c]]
+    # the first components of the basis functions, fields outer, then sides, in the item order of the Pattern maps
+    firsts(X, cs) = [o + d for (Y, o) in zip(fields(X), offsets(X)) for c in cs for d in Y.dofs[c][1:comps(Y):end]]
+    # the map of each kind (cells, boundary facets, interior facets) holds, from the item's first index on, the position
+    # in the column of trial basis function u of test basis function v at v + B (u - 1), and nothing else
+    function maps(A, trial, test)
+        S, m = A.matrix, fields(test)[1].mesh
+        all(zip(A.maps, (i -> [i], i -> [m.fcell[i][1]], i -> collect(m.fcell[i])))) do ((I, P, B), cs)
+            k = [(i, firsts(test, cs(i)), firsts(trial, cs(i))) for i in eachindex(I) if I[i] > 0]
+            length(P) == sum(((_, r, c),) -> length(r) * length(c), k; init = 0) && all(k) do (i, r, c)
+                B == length(r) && all(P[I[i] + v - 1 + B * (u - 1)] == searchsortedfirst(view(S.rowval, S.colptr[j]:S.colptr[j+1]-1), r[v]) - 1
+                                      for (u, j) in pairs(c), v in eachindex(r))
+            end
+        end
+    end
     function naive(trial, test, on)
         m, I, J = fields(test)[1].mesh, Int[], Int[]
         for d in on
@@ -264,17 +278,26 @@ end
     m, m3 = cubemesh(5, 4), cubemesh(3, 2, 2)
     u, p, w, q = Field(m, P1, 2; dirichlet = Boundary()), Field(m, P1), Field(m, P1, 3; dg = true), Field(m, P0, 2)
     λ, λ2 = Field(m, R), Field(m, R, 2)
+    # periodic and locally refined (cells of different sizes), 1D, a surface in 3D
+    mp = first(refine(cubemesh(6, 4; periodic = (1,)), 1:7:48))
+    m1, ms = cubemesh(6), boundarymesh(cubemesh(2, 2, 2))
+    all3 = (Cells(), Interior(), Boundary())
     for (trial, test, on) in [(u, u, (Cells(),)), ((u, p), (u, p), (Cells(), Interior(), Boundary())), ((w, q), (w, q), (Cells(), Interior())),
                               (p, w, (Interior(),)), ((q, u), p, (Boundary("x1-"), Boundary(x -> x[2] > 0.5), Cells(x -> x[1] < 0.3))),
                               (w, (p, u), (Interior(x -> x[1] < 0.5), Interior(x -> x[2] < 0.5), Boundary())), (p, p, ()),
                               (Field(m3, P1, 3), Field(m3, P1, 3), (Cells(), Interior())),
                               # global constants: dense rows and columns, the same dofs on every cell
                               ((u, p, λ), (u, p, λ), (Cells(), Interior(), Boundary())), ((p, λ), (p, λ), (Cells(),)), ((w, λ2), (w, λ2), (Cells(), Interior())),
-                              (λ2, (q, λ), (Interior(x -> x[1] < 0.5), Boundary("x2+")))]
+                              (λ2, (q, λ), (Interior(x -> x[1] < 0.5), Boundary("x2+"))),
+                              (Field(mp, P1, 4; dg = true), Field(mp, P1, 4; dg = true), all3), (Field(mp, P1, 4), Field(mp, P1, 4), all3),
+                              ((Field(mp, P1, 2), Field(mp, P0)), (Field(mp, P1, 2; dg = true), Field(mp, R)), (Interior(), Boundary("x2-"))),
+                              ((Field(m3, P1, 3; dg = true), Field(m3, P1)), (Field(m3, P1, 3; dg = true), Field(m3, P1)), all3),
+                              (Field(m1, P1, 2), (Field(m1, P1; dg = true), Field(m1, R)), all3), (Field(ms, P1, 3), Field(ms, P1, 3; dg = true), all3)]
         A, N = sparsity(trial, test; on), naive(trial, test, on)
-        on == (Cells(), Interior(), Boundary()) && @test sparsity(trial, test) == A
+        on == all3 && @test sparsity(trial, test) == A
         S = A.matrix
         @test size(S) == size(N) && S.colptr == N.colptr && S.rowval == N.rowval && iszero(S.nzval)
+        @test maps(A, trial, test)
         @test MicroFE.pat(trial, test, on) == S
         # exact storage: no spare capacity in the matrix and map arrays
         @test all(v -> Base.summarysize(v) < sizeof(v) + 64, (S.colptr, S.rowval, S.nzval, (a for t in A.maps for a in t[1:2])...))

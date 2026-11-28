@@ -157,37 +157,16 @@ assemble!(A, s, X, X; on = Interior())
 assemble!(A, n, X, X; on = Boundary("wall"))
 ```
 The positions take one `Int32` per pair of test and trial basis functions (not per component) of each item, and one
-per cell and facet. Fields of type [`R`](@ref) give dense rows and columns.
+per cell and facet. Fields of type [`R`](@ref) give dense rows and columns. Building the pattern is threaded and
+allocates little beyond the matrix and the positions, so it can be rebuilt after every mesh adaptation.
 """
 function sparsity(trial, test; on = (Cells(), Interior(), Boundary()))
     on isa Tuple || (on = (on,))
-    m = msh(test)
     n(X, d) = length(fb(X, d isa Interior ? (1, 1) : (1,)))
-    Is = items(m, on, d -> n(trial, d) * n(test, d))
-    A = pat(trial, test, on, Is)
-    # the map of each kind: for each item, the position in its column of every (trial, test) pair of first components,
-    # found by walking the column along the sorted test dofs; in long columns (such as the dense ones of R fields) by binary
-    # search between the bounds that the distinct sorted rows 1:size(A, 1) imply (one position in a full column); threaded
-    # over the items
-    Pattern(A, (trial, test), map(Is, kinds) do I, d
-        R, k, a = zeros(Int32, count(>(0), I) * n(trial, d) * n(test, d)), A.colptr, A.rowval
-        OhMyThreads.tforeach(eachindex(I)) do i
-            I[i] < 1 && return
-            r = fb(test, cl(m, d, i))
-            P = sortperm(r)
-            for (u, j) in pairs(fb(trial, cl(m, d, i)))
-                l = k[j]
-                for v in P
-                    k[j+1] - k[j] > 99 && (l = searchsortedfirst(a, r[v], max(l, k[j+1] - 1 - size(A, 1) + r[v]), min(k[j+1] - 1, k[j] + r[v] - 1), Base.Order.Forward))
-                    @inbounds while a[l] < r[v]
-                        l += 1
-                    end
-                    R[I[i] + v - 1 + length(r) * (u - 1)] = l - k[j]
-                end
-            end
-        end
-        I, R, n(test, d)
-    end)
+    Is = items(msh(test), on, d -> n(trial, d) * n(test, d))
+    # the map of each kind, filled by `pat`
+    M = map((I, d) -> (I, Vector{Int32}(undef, count(>(0), I) * n(trial, d) * n(test, d)), n(test, d)), Is, kinds)
+    Pattern(pat(trial, test, on, Is, M), (trial, test), M)
 end
 
 # Items of each kind (cells, boundary facets, interior facets) in the domains `on`: item → index of its first entry in
@@ -209,39 +188,90 @@ end
 fb(X, c) = vcat(map((Y, u) -> vcat(map(t -> fd(Y, t), u)...), fields(X), nd(X, c))...)
 fd(::Field{K,C,G,L}, t) where {K,C,G,L} = t[SVector{L ÷ C}(1:C:L)]
 
-# Plain union pattern of trial (columns) and test (rows) on the domains `on`: the items as cell pairs (second 0 for one
-# cell); for each trial basis function (first component), the items containing it, counted at p[j+2], then filled from
-# p[j+1]; its column holds their test dofs, marked once in `w` and sorted, and is repeated for its other components. The
-# columns are built in chunks of consecutive columns (threaded, one marker `w` per chunk; l: column lengths), then joined.
-function pat(trial, test, on, Is = items(msh(test), on))
-    m, nc = msh(test), ndofs(trial)
-    E = reduce(vcat, map((I, d) -> [SVector{2,Int32}(d isa Cells ? (i, 0) : m.fcell[i]) for i in eachindex(I) if I[i] > 0], Is, kinds))
-    p, l = zeros(Int, nc + 2), zeros(Int, nc)
-    g(f) = for (t, e) in pairs(E), c in e
+# Plain union pattern of trial (columns) and test (rows) on the domains `on`, and the maps M of a Pattern (if given).
+# - The items, in the order of their maps, as item numbers with their cell pairs (second 0 for one cell); K: the last
+#   one of each kind. For each trial basis function (first component), the items containing it, counted at p[j+2], then
+#   filled from p[j+1].
+# - Its column holds the test basis functions of their cells (first components q, marked once in a marker `w`, sorted)
+#   with all their components, and is repeated for its other components; a basis function with the same items as the one
+#   before (all those of a DG cell) copies that column.
+# - Two threaded passes over chunks of consecutive columns, one marker per chunk (stamps j, then -j): the column lengths
+#   into the column pointers, then the rows (and zero values) in place. The second pass leaves in w[q] the position of q
+#   in the column, from which the map entries of the column's items are written.
+function pat(trial, test, on, Is = items(msh(test), on), M = nothing)
+    m, nc, n = msh(test), ndofs(trial), Threads.nthreads()
+    E = reduce(vcat, map((I, d) -> [(Int32(i), SVector{2,Int32}(d isa Cells ? (i, 0) : m.fcell[i])) for i in eachindex(I) if I[i] > 0], Is, kinds))
+    K, p, P = cumsum(map(I -> count(>(0), I), Is)), zeros(Int, nc + 2), ones(Int, nc + 1)
+    g(f) = for (t, (_, e)) in pairs(E), c in e
         c > 0 && foreach(j -> f(j, t), fb(trial, (c,)))
     end
     g((j, _) -> p[j+2] += 1)
     T = Vector{Int32}(undef, cumsum!(p, p)[end])
     g((j, t) -> T[p[j+1] += 1] = t)
-    R = mapreduce(vcat, fields(trial), offsets(trial)) do Y, o
-        C = comps(Y)
-        reduce(vcat, OhMyThreads.tmap(Vector{Int32}, collect(OhMyThreads.chunks(o+1:C:o+Y.n; n = Threads.nthreads()))) do js
-            w, r = zeros(Int, ndofs(test)), Int32[]
-            for j in js
-                a = length(r)
-                for t in view(T, p[j]+1:p[j+1]), c in E[t]
-                    c > 0 && for q in dl(test, (c,))
-                        w[q] == j || (w[q] = j; push!(r, q))
-                    end
-                end
-                sort!(view(r, a+1:length(r)))
-                l[j:j+C-1] .= length(r) - a
-                foreach(_ -> append!(r, view(r, a+1:a+l[j])), 2:C)
-            end
-            r
-        end; init = Int32[])
+    W = [zeros(Int32, ndofs(test)) for _ in 1:n]
+    # its(j): the items of column j; f(js, C, w, B, same) on chunks js of the first components of each trial field (C
+    # components), with the chunk's marker w and buffer B; same(j, i): columns j and i (before j in the chunk) have the
+    # same items
+    its(j) = view(T, p[j]+1:p[j+1])
+    cols(f) = foreach(fields(trial), offsets(trial)) do Y, o
+        h = collect(OhMyThreads.chunks(o+1:comps(Y):o+Y.n; n))
+        OhMyThreads.tforeach(t -> f(h[t], comps(Y), W[t], Tuple{Int,Int}[], (j, i) -> j > h[t][1] && its(j) == its(i)), 1:length(h))
     end
-    SparseMatrixCSC(ndofs(test), nc, cumsum([1; l]), Int.(R), zeros(length(R)))
+    cols() do js, C, w, B, same
+        for j in js
+            P[j+1:j+C] .= same(j, j - C) ? P[j-C+1] : sum(last, rows!(B, test, E, its(j), w, j); init = 0)
+        end
+    end
+    cumsum!(P, P)
+    R, V = Vector{Int}(undef, P[end] - 1), Vector{Float64}(undef, P[end] - 1)
+    cols() do js, C, w, B, same
+        for j in js
+            a, l = P[j], P[j+1] - P[j]
+            if same(j, j - C)
+                copyto!(R, a, R, a - C * l, C * l)
+            else
+                k = a
+                for (q, c) in sort!(rows!(B, test, E, its(j), w, -j); alg = QuickSort)
+                    copyto!(R, k, q:q+c-1)
+                    w[q] = k - a
+                    k += c
+                end
+                foreach(i -> copyto!(R, a + i * l, R, a, l), 1:C-1)
+            end
+            V[a:a+C*l-1] .= 0
+            M === nothing || for t in its(j)
+                i = E[t][1]
+                t > K[2] ? mp!(M[3], m, Interior(), i, j, trial, test, w) : t > K[1] ? mp!(M[2], m, Boundary(), i, j, trial, test, w) : mp!(M[1], m, Cells(), i, j, trial, test, w)
+            end
+        end
+    end
+    SparseMatrixCSC(ndofs(test), nc, P, R, V)
+end
+
+# map entries of item i of kind d for its trial basis functions with first component j: for each pair with a test basis
+# function (first component q), the position w[q] of q in column j (an item lists the basis functions of each of its
+# cells, so j can occur twice)
+function mp!((I, R, B), m, d, i, j, trial, test, w)
+    r, c = fb(test, cl(m, d, i)), fb(trial, cl(m, d, i))
+    for u in eachindex(c)
+        c[u] == j && for v in eachindex(r)
+            R[I[i] + v - 1 + B * (u - 1)] = w[r[v]]
+        end
+    end
+end
+
+# the test basis functions (q, C) (first component q, C components) on the cells of the items ts that w does not mark
+# with s yet, marked and collected in B
+function rows!(B, test, E, ts, w, s)
+    empty!(B)
+    for t in ts, c in E[t][2]
+        c > 0 && map(fields(test), nd(test, (c,))) do Y, (d,)
+            for q in fd(Y, d)
+                w[q] == s || (w[q] = s; push!(B, (q, comps(Y))))
+            end
+        end
+    end
+    B
 end
 
 """
@@ -303,10 +333,9 @@ function colors(m, d)
     d isa Cells ? m.ccolors : view(m.fcolors, d isa Boundary ? (1:k) : (k+1:length(m.fcolors)))
 end
 
-# cells of item i (one per side), nested and flat global dofs of X on them
+# cells of item i (one per side), nested global dofs of X on them
 cl(m, d, i) = d isa Cells ? (i,) : d isa Interior ? Tuple(m.fcell[i]) : (m.fcell[i][1],)
 nd(X, c) = map((Y, o) -> map(e -> o .+ Y.dofs[e], c), fields(X), offsets(X))
-dl(X, c) = vcat(map(t -> vcat(t...), nd(X, c))...)
 
 # item data: cells, sides (geometry, barycentric map from the first side), per point barycentrics per side, weights, records
 @inline function item(m::Mesh{D,N}, d, i, p) where {D,N}
