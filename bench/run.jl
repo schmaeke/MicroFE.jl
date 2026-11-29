@@ -62,7 +62,7 @@ for t in threads
     "microfe" in libs && isempty(cases) && sh(`$julia --project=$(env("")) -t $t $(env("microfe.jl")) $n extra`; T)
     "ferrite" in libs && sh(`$julia --project=$(env("")) -t $t $(env("ferrite.jl")) $n $cases`; T)
     "gridap" in libs && T == 1 && sh(`$julia --project=$(env("gridap")) -t 1 $(env("gridap/gridap.jl")) $n $cases`)
-    "dolfinx" in libs && isdir(dolfinx) && sh(`$(joinpath(dolfinx, "bin", "mpiexec")) -n $t $(joinpath(dolfinx, "bin", "python")) $(env("dolfinx/bench_dolfinx.py")) $n $cases`)
+    "dolfinx" in libs && isdir(dolfinx) && sh(`$(joinpath(dolfinx, "bin", "mpiexec")) -bind-to core -n $t $(joinpath(dolfinx, "bin", "python")) $(env("dolfinx/bench_dolfinx.py")) $n $cases`)
 end
 
 include(joinpath(@__DIR__, "report.jl"))

@@ -60,9 +60,9 @@ Every change must meet these before it is merged:
 
 - All tests pass (`julia --project -e 'using Pkg; Pkg.test()'`) and new code has tests.
 - `@inferred` holds on public entry points, and `@allocated == 0` for element kernels and `assemble!`.
-- P1 assembly is at least as fast as Ferrite, and threaded assembly reaches ≥ 70 % parallel efficiency at the machine's
-  core count (`bench/run.jl`, usage in `bench/README.md`; `libs=microfe,ferrite` suffices for the gate). The other
-  references (Gridap, DOLFINx) are reported, not gated.
+- P1 assembly is at least as fast as Ferrite, and threaded assembly reaches ≥ 70 % parallel efficiency at 8 threads
+  (`bench/run.jl` on 8 cores, which measures 1, 2, 4 and 8 threads; usage in `bench/README.md`;
+  `libs=microfe,ferrite` suffices for the gate). The other references (Gridap, DOLFINx) are reported, not gated.
 - The score change is reported and justified.
 - Contracts (the data layout and invariants below, and the public API) change only by maintainer decision, and this
   file is updated with them.

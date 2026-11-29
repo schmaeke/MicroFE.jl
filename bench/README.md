@@ -21,7 +21,24 @@ efficiency, time to first assembly, peak memory, failed checks). The library scr
 their rows: `julia --project=bench -t 8 bench/microfe.jl 45 Poisson dg`, and likewise for `bench/ferrite.jl`,
 `bench/gridap/gridap.jl` (environment `bench/gridap`) and `bench/dolfinx/bench_dolfinx.py`.
 
-Benchmarks of the full size take tens of minutes and use all cores: use a machine you can occupy for that long.
+Benchmarks of the full size take about 15 minutes and use all cores: use a machine you can occupy for that long. On 8 cores, `run.jl` measures 1, 2, 4
+and 8 threads, the counts of the gate in `CONTRIBUTING.md` and of the figures in the README.
+
+**Figures.** `bench/plots/plots.jl` draws the figures of the README from a `results.csv`, in a light and a dark
+version (`docs/bench-{assembly,scaling}-{light,dark}.svg`). It has its own environment with CairoMakie, which the
+benchmarks do not need:
+
+```sh
+julia --project=bench/plots -e 'using Pkg; Pkg.instantiate()'
+julia --project=bench/plots bench/plots/plots.jl bench/plots/results.csv     # the README figures
+julia --project=bench/plots bench/plots/plots.jl run1/results.csv run2/results.csv out=figs
+```
+
+With several runs, every point is the least time over them. Multi-thread times on a shared machine vary by up to a
+factor of 1.5 from run to run, more than single-thread times; the least of several runs is the closest to what each
+library can do. `bench/plots/results.csv` holds the data of the README figures: the least time per row over two runs
+of all libraries and two more of DOLFINx (with ranks bound to cores) on an AMD Ryzen 9 9950X limited to 8 cores, and
+`bench/plots/system.txt` the versions.
 
 **Environments.** `bench/` holds MicroFE (from `..`) and Ferrite, `bench/gridap/` holds Gridap. Both also have
 AlgebraicMultigrid and Krylov for the end-to-end solve. Gridap has its own environment, so that it cannot hold back the
@@ -62,7 +79,8 @@ x₁ = k/n, so `zᵀAz = 2 wᵀA(a⋅x) + wᵀAw = 2a₁(n−1) + σn(n−1)`. I
 - **Threads.** MicroFE and Ferrite assemble with threads over mesh colors. Ferrite's facet and interface loops
   (`FacetIterator`, `InterfaceIterator`) are serial, so they run on one thread only. Gridap assembles serially (its
   parallel path is MPI through GridapDistributed), so it runs on one thread only. DOLFINx is parallel through MPI: its
-  rows at N "threads" are N ranks, each timing the slowest rank, and include `Mat.assemble` and the ghost updates.
+  rows at N "threads" are N ranks, bound to cores (`-bind-to core`: unbound, 4 ranks were barely faster than 2), each timing
+  the slowest rank, and include `Mat.assemble` and the ghost updates. Julia threads are not pinned (Julia's default).
 - **Meshes.** MicroFE uses the reflected Kuhn triangulation, the others Kuhn-type splits with their own numbering.
   The cell counts are equal, and the checks do not depend on the split.
 - **Nonlinear Jacobian.** MicroFE differentiates the integrand with ForwardDiff. Ferrite's Jacobian is written by
