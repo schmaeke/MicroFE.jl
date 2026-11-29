@@ -50,7 +50,7 @@ Quadrature degree q: q1 is 1 point and q2 is 4 points per tetrahedron in every l
 | residual q2 | the residual alone | `sum(r) = ∫ exp(T)` |
 | solve setup … total | −Δu = 3π² sin sin sin, u = 0 on ∂Ω: setup, assembly of A and b, boundary conditions, AMG setup, CG to 10⁻⁸ | `bᵀu_h ≈ 3π²/8`, to the discretization error |
 | ttfx load, first … | a fresh process: loading the package, then the first assembly on a 4³ mesh (compilation; DOLFINx: FFCx JIT with a cold cache) | – |
-| extra (MicroFE only) | refine all cells, `transfer`, coarsen all, `evaluate` at 10⁶ points, `interpolate!`, Poisson in 2D and 4D, Stokes ± R, a Navier–Stokes `linearize!` | – |
+| extra (MicroFE only) | refine all cells, `transfer`, coarsen all, `evaluate` at 10⁶ points, `interpolate!`, Poisson in 2D and 4D, Stokes ± R, a Navier–Stokes `linearize!` (in two integrands: in one, inference gives up) | – |
 
 The checks hold on every mesh and at every quadrature degree used, since the integrands are polynomials that the rules
 integrate exactly. The DG check vector z = a⋅x + w, with w = ⌊n x₁⌋ per cell (taken at the cell centroid), works as
