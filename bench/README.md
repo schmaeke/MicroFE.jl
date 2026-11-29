@@ -37,9 +37,7 @@ julia --project=bench/plots bench/plots/plots.jl run1/results.csv run2/results.c
 
 With several runs, every point is the least time over them. Multi-thread times on a shared machine vary by up to a
 factor of 1.5 from run to run, more than single-thread times; the least of several runs is the closest to what each
-library can do. `bench/plots/results.csv` holds the data of the README figures: the least time per row over two runs
-of all libraries and two more of DOLFINx (with ranks bound to cores) on an AMD Ryzen 9 9950X limited to 8 cores, and
-`bench/plots/system.txt` the versions.
+library can do. `bench/plots/results.csv` holds the data of the README figures: the least time per row over two runs on an AMD Ryzen 9 9950X limited to 8 cores, and `bench/plots/system.txt` the versions.
 
 **Environments.** Every library has a directory with its script and its own environment, so that no reference can
 hold back the versions another is measured with: `bench/microfe/` (MicroFE from `../..`), `bench/ferrite/` and

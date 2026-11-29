@@ -69,12 +69,13 @@ path, and every measurement is checked against an exact value.
 
 On one thread, MicroFE assembles vectors and DG facet terms about twice as fast as the fastest reference, and cell
 matrices within 15 % of it (DOLFINx is faster for elasticity, and 1.5× faster for the boundary mass matrix). On eight
-threads it is the fastest in every case, at 74–87 % parallel efficiency for cell matrices, residuals and Jacobians. The
+threads (DOLFINx and Gridap on eight MPI ranks) it is the fastest in every case, at 77–88 % parallel efficiency for cell
+matrices, residuals and Jacobians. The
 first assembly in a fresh Julia session takes 0.03 s.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/bench-scaling-dark.svg">
-  <img alt="Assembly time against 1 to 8 threads for the Poisson and elasticity matrices, a nonlinear Jacobian and DG facet terms: MicroFE is the fastest at every thread count and scales close to ideal for cell matrices" src="docs/bench-scaling-light.svg">
+  <img alt="Assembly time against 1 to 8 threads for the Poisson and elasticity matrices, a nonlinear Jacobian and DG facet terms, with Gridap on MPI ranks: MicroFE is the fastest at every thread count and scales close to ideal for cell matrices" src="docs/bench-scaling-light.svg">
 </picture>
 
 The cases, the exact checks, the end-to-end solve, the full tables and how to rerun everything are in

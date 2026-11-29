@@ -1,7 +1,7 @@
-# Data of the README figures: the least time per row over jobs 963 and 969 (all libraries; DOLFINx rows not used) and
-# two runs of DOLFINx alone with ranks bound to cores. System of job 969:
+# Data of the README figures: the least time per row over two runs of bench/run.jl on 8 cores.
+# System of the second run:
 
-date: 2026-11-29T19:38:14.473
+date: 2026-11-29T20:40:57.383
 cpu: AMD Ryzen 9 9950X 16-Core Processor (8 logical CPUs)
 n = 45, threads = 1 2 4 8, libs = microfe ferrite gridap dolfinx, cases = all
 
@@ -19,12 +19,29 @@ Threads: 8 default, 1 interactive, 8 GC (on 8 virtual cores)
 Environment:
   JULIA_CPU_THREADS = 8
   JULIA_NUM_THREADS = 8
-Status `bench/Project.toml`
+Status `bench/microfe/Project.toml`
   [2169fc97] AlgebraicMultigrid v2.0.2
-  [0ca39b1e] Chairmarks v1.3.1
+  [ba0b0d4f] Krylov v0.10.12
+  [ac313e08] MicroFE v0.1.0 `../..`
+
+Julia Version 1.13.4
+Commit c1ac32ab733 (2026-11-13 17:30 UTC)
+Build Info:
+  Official https://julialang.org release
+Platform Info:
+  OS: Linux (x86_64-linux-gnu)
+  CPU: 32 × AMD Ryzen 9 9950X 16-Core Processor
+  WORD_SIZE: 64
+  LLVM: libLLVM-20.1.8 (ORCJIT, znver5)
+  GC: Built with stock GC
+Threads: 8 default, 1 interactive, 8 GC (on 8 virtual cores)
+Environment:
+  JULIA_CPU_THREADS = 8
+  JULIA_NUM_THREADS = 8
+Status `bench/ferrite/Project.toml`
+  [2169fc97] AlgebraicMultigrid v2.0.2
   [c061ca5d] Ferrite v1.7.0
   [ba0b0d4f] Krylov v0.10.12
-  [ac313e08] MicroFE v0.1.0 `..`
 
 Julia Version 1.13.4
 Commit c1ac32ab733 (2026-11-13 17:30 UTC)
@@ -43,7 +60,11 @@ Environment:
 Status `bench/gridap/Project.toml`
   [2169fc97] AlgebraicMultigrid v2.0.2
   [56d4f2e9] Gridap v0.20.11
+  [f9701e48] GridapDistributed v0.4.17
   [ba0b0d4f] Krylov v0.10.12
+  [da04e1cc] MPI v0.20.29
+⌅ [5a9dfac6] PartitionedArrays v0.3.5
+Info Packages marked with ⌅ have new versions available but compatibility constraints restrict them from upgrading. To see why use `status --outdated`
 
 dolfinx 0.11.0 ufl 2026.1.0 basix 0.11.0 ffcx 0.11.0 petsc4py 3.25.6
 
