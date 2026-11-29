@@ -36,7 +36,8 @@ block ranges), hanging nodes, distributed memory.
   golf in a way that costs type stability or speed.
 - **Use packages instead of reimplementing.** Allowed: Julia stdlibs, StaticArrays, ForwardDiff, FastGaussQuadrature,
   NearestNeighbors, OhMyThreads, and (extensions only) WriteVTK and SimplexAdapt. Finite element, mesh or assembly
-  frameworks (Ferrite, Gridap, …) are banned from `src/` and `ext/`; Ferrite appears only in `bench/` as the reference.
+  frameworks (Ferrite, Gridap, …) are banned from `src/` and `ext/`. They appear only in `bench/` as references
+  (Ferrite, Gridap, and DOLFINx through Python), each in its own environment.
 - Dependency changes (`[deps]`, `[compat]`) are decided by the maintainers: propose them with a reason.
 - Develop with Julia 1.13, which `compat` requires (on 1.12 inference, allocation and `periodic` tests fail).
   SimplexAdapt comes from `[sources]` (a path next to this repository).
@@ -60,7 +61,8 @@ Every change must meet these before it is merged:
 - All tests pass (`julia --project -e 'using Pkg; Pkg.test()'`) and new code has tests.
 - `@inferred` holds on public entry points, and `@allocated == 0` for element kernels and `assemble!`.
 - P1 assembly is at least as fast as Ferrite, and threaded assembly reaches ≥ 70 % parallel efficiency at the machine's
-  core count (`bench/assembly.jl`, `bench/kernel.jl`; usage in their headers).
+  core count (`bench/run.jl`, usage in `bench/README.md`; `libs=microfe,ferrite` suffices for the gate). The other
+  references (Gridap, DOLFINx) are reported, not gated.
 - The score change is reported and justified.
 - Contracts (the data layout and invariants below, and the public API) change only by maintainer decision, and this
   file is updated with them.
@@ -148,7 +150,7 @@ Every change must meet these before it is merged:
   each chunk adds them to its own dense window, allocated once per call, and the windows are added after the colors.
 - Known cost: with `R` fields every item evaluates the extra `R` leaf pairs, about +50 % on one thread for P1–P1 Stokes
   and +65 % for a Navier–Stokes `linearize!` (measured before the kernel pass of 2026-10-30); threaded scaling is
-  unaffected. `bench/kernel.jl` measures it.
+  unaffected. The `extra` cases of `bench/microfe.jl` measure it.
 
 ### Quadrature
 

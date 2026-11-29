@@ -1,0 +1,9 @@
+[deps]
+AlgebraicMultigrid = "2169fc97-5a83-5252-b627-83903c6c433c"
+Gridap = "56d4f2e9-7ea1-5844-9cf6-b9c51ca7ce8e"
+Krylov = "ba0b0d4f-ebba-5204-a429-3ac8c609bfb7"
+
+[compat]
+AlgebraicMultigrid = "2"
+Gridap = "0.20"
+Krylov = "0.10"

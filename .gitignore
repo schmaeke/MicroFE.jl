@@ -4,3 +4,4 @@ Manifest*.toml
 .claude/
 examples/output/
 notes/
+bench/results/
