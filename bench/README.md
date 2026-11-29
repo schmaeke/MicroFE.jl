@@ -18,8 +18,9 @@ julia bench/report.jl bench/results/<run>/results.csv      # the report again, f
 fresh process. It writes `bench/results/<host>-<date>/` with `results.csv` (one row per measurement), `system.txt`
 (CPU, Julia `versioninfo`, package versions) and `report.md` (tables of 1 vs N threads, scaling and parallel
 efficiency, time to first assembly, peak memory, failed checks). The library scripts also run on their own and print
-their rows: `julia --project=bench -t 8 bench/microfe.jl 45 Poisson dg`, and likewise for `bench/ferrite.jl`,
-`bench/gridap/gridap.jl` (environment `bench/gridap`) and `bench/dolfinx/bench_dolfinx.py`.
+their rows: `julia --project=bench/microfe -t 8 bench/microfe/microfe.jl 45 Poisson dg`, and likewise
+`bench/ferrite/ferrite.jl` (environment `bench/ferrite`), `bench/gridap/gridap.jl` (`bench/gridap`; on N MPI ranks
+`julia --project=bench/gridap bench/gridap/gridap_mpi.jl ranks=N 45 Poisson`) and `bench/dolfinx/bench_dolfinx.py`.
 
 Benchmarks of the full size take about 15 minutes and use all cores: use a machine you can occupy for that long. On 8 cores, `run.jl` measures 1, 2, 4
 and 8 threads, the counts of the gate in `CONTRIBUTING.md` and of the figures in the README.
@@ -40,10 +41,12 @@ library can do. `bench/plots/results.csv` holds the data of the README figures: 
 of all libraries and two more of DOLFINx (with ranks bound to cores) on an AMD Ryzen 9 9950X limited to 8 cores, and
 `bench/plots/system.txt` the versions.
 
-**Environments.** `bench/` holds MicroFE (from `..`) and Ferrite, `bench/gridap/` holds Gridap. Both also have
-AlgebraicMultigrid and Krylov for the end-to-end solve. Gridap has its own environment, so that it cannot hold back the
-versions MicroFE is measured with. DOLFINx comes from conda-forge, in the environment `$DOLFINX_ENV` (default
-`~/microfe-bench/env`; `run.jl` skips DOLFINx without it):
+**Environments.** Every library has a directory with its script and its own environment, so that no reference can
+hold back the versions another is measured with: `bench/microfe/` (MicroFE from `../..`), `bench/ferrite/` and
+`bench/gridap/` (Gridap, and GridapDistributed, PartitionedArrays and MPI.jl with its own MPICH for the MPI rows), each
+with AlgebraicMultigrid and Krylov for the end-to-end solve. `bench/` itself holds the driver (`run.jl`), the report
+(`report.jl`) and the problem data (`common.jl`), which need no packages. DOLFINx comes from conda-forge, in the
+environment `$DOLFINX_ENV` (default `~/microfe-bench/env`; `run.jl` skips DOLFINx without it):
 
 ```sh
 curl -Ls https://micro.mamba.pm/api/micromamba/linux-64/latest | tar -xj bin/micromamba
@@ -77,10 +80,13 @@ x₁ = k/n, so `zᵀAz = 2 wᵀA(a⋅x) + wᵀAw = 2a₁(n−1) + σn(n−1)`. I
 ## Fairness notes
 
 - **Threads.** MicroFE and Ferrite assemble with threads over mesh colors. Ferrite's facet and interface loops
-  (`FacetIterator`, `InterfaceIterator`) are serial, so they run on one thread only. Gridap assembles serially (its
-  parallel path is MPI through GridapDistributed), so it runs on one thread only. DOLFINx is parallel through MPI: its
-  rows at N "threads" are N ranks, bound to cores (`-bind-to core`: unbound, 4 ranks were barely faster than 2), each timing
-  the slowest rank, and include `Mat.assemble` and the ghost updates. Julia threads are not pinned (Julia's default).
+  (`FacetIterator`, `InterfaceIterator`) are serial, so they run on one thread only. Gridap assembles serially; its
+  parallel path is MPI through GridapDistributed. So Gridap's rows at one thread are serial Gridap (`gridap.jl`, all
+  cases), and at N > 1 "threads" GridapDistributed on N ranks (`gridap_mpi.jl`, the assembly cases on the same
+  simplexified mesh, partitioned into boxes). DOLFINx is parallel through MPI too. The MPI rows of both are N ranks
+  bound to cores (`-bind-to core`: unbound, 4 DOLFINx ranks were barely faster than 2), time the slowest rank, and
+  include the exchange of ghost entries (DOLFINx: `Mat.assemble` and the ghost updates). Julia threads are not pinned
+  (Julia's default).
 - **Meshes.** MicroFE uses the reflected Kuhn triangulation, the others Kuhn-type splits with their own numbering.
   The cell counts are equal, and the checks do not depend on the split.
 - **Nonlinear Jacobian.** MicroFE differentiates the integrand with ForwardDiff. Ferrite's Jacobian is written by

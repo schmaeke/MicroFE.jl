@@ -164,7 +164,7 @@ Every change must meet these before it is merged:
   each chunk adds them to its own dense window, allocated once per call, and the windows are added after the colors.
 - Known cost: with `R` fields every item evaluates the extra `R` leaf pairs, about +50 % on one thread for P1–P1 Stokes
   and +65 % for a Navier–Stokes `linearize!` (measured before the kernel pass of 2026-10-30); threaded scaling is
-  unaffected. The `extra` cases of `bench/microfe.jl` measure it.
+  unaffected. The `extra` cases of `bench/microfe/microfe.jl` measure it.
 
 ### Quadrature
 

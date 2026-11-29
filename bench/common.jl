@@ -1,6 +1,6 @@
 # Shared harness of the Julia benchmark scripts (microfe.jl, ferrite.jl, gridap/gridap.jl): the problem data, the
 # exact values of the checks, timing, and the result rows. Depends on the standard library only, so that every
-# environment can include it. bench/dolfinx/dolfinx.py mirrors the problem data and the row format.
+# environment can include it. bench/dolfinx/bench_dolfinx.py mirrors the problem data and the row format.
 module Bench
 
 using Printf, LinearAlgebra
@@ -65,15 +65,16 @@ end
 const header = "lib,version,case,threads,n,cells,dofs,seconds,bytes,check,exact,ok,note"
 
 """
-    record(lib, version, case, t; n, cells, dofs = 0, bytes = -1, check = NaN, note = "", csv = "")
+    record(lib, version, case, t; n, cells, dofs = 0, bytes = -1, check = NaN, note = "", csv = "", threads)
 
 Print a result row and append it to the CSV file `csv` (if not empty). `t` is a time in seconds or a `best` result.
+`threads` defaults to `Threads.nthreads()` (MPI runs pass their number of ranks).
 """
-function record(lib, version, case, t; n, cells, dofs = 0, bytes = -1, check = NaN, note = "", csv = "")
+function record(lib, version, case, t; n, cells, dofs = 0, bytes = -1, check = NaN, note = "", csv = "", threads = Threads.nthreads())
     t isa NamedTuple && (bytes = t.bytes; t = t.time)
     e = exact(case, n)
     ok = isnan(e) ? "" : abs(check - e) <= tolerance(case, n) * abs(e) ? "yes" : "NO"
-    nt = Threads.nthreads()
+    nt = threads
     @printf("%-8s %-28s %2d thr %10.2f ms %9.1f ns/cell %9s %s%s\n", lib, case, nt, 1e3t, 1e9t / cells,
             bytes < 0 ? "" : @sprintf("%.1f MiB", bytes / 2^20), isnan(e) ? "" : @sprintf("check %.10g (%s)", check, ok),
             isempty(note) ? "" : "  " * note)

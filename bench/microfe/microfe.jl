@@ -1,9 +1,9 @@
 # MicroFE benchmarks, one thread count per process; normally started by bench/run.jl (see bench/README.md).
 #
-#   julia --project=bench -t N bench/microfe.jl [n] [case ...]   # cases: setup Poisson elasticity rhs boundary dg
-#                                                                 # nonlinear solve extra (default: all but extra)
-#   julia --project=bench bench/microfe.jl ttfx <case>           # first call in a fresh process: poisson elasticity
-#                                                                 # stokesR navierstokes
+#   julia --project=bench/microfe -t N bench/microfe/microfe.jl [n] [case ...]
+#       cases: setup Poisson elasticity rhs boundary dg nonlinear solve extra (default: all but extra)
+#   julia --project=bench/microfe bench/microfe/microfe.jl ttfx <case>
+#       first call in a fresh process: poisson elasticity stokesR navierstokes
 #
 # n^3 boxes of 6 tetrahedra (default n = 45: 546 750 cells). Times are minima over 3 runs after a warm-up; matrices go
 # into a Pattern from `sparsity` built once (rows marked "search" into its plain SparseMatrixCSC, which searches each
@@ -11,7 +11,7 @@
 const tload = @elapsed using MicroFE
 using LinearAlgebra, SparseArrays, AlgebraicMultigrid, Krylov
 using MicroFE.StaticArrays: SVector, SMatrix   # MicroFE's dependency, not in the bench environment
-include(joinpath(@__DIR__, "common.jl"))
+include(joinpath(@__DIR__, "..", "common.jl"))
 using .Bench
 import .Bench: a, B, μ, λ, T0, σ, source, rhs
 

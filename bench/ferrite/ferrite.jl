@@ -1,8 +1,9 @@
 # Ferrite reference benchmarks, one thread count per process; normally started by bench/run.jl (see bench/README.md).
 #
-#   julia --project=bench -t N bench/ferrite.jl [n] [case ...]   # cases: setup Poisson elasticity rhs boundary dg
-#                                                                 # nonlinear solve (default: all)
-#   julia --project=bench bench/ferrite.jl ttfx <case>           # first call in a fresh process: poisson elasticity
+#   julia --project=bench/ferrite -t N bench/ferrite/ferrite.jl [n] [case ...]
+#       cases: setup Poisson elasticity rhs boundary dg nonlinear solve (default: all)
+#   julia --project=bench/ferrite bench/ferrite/ferrite.jl ttfx <case>
+#       first call in a fresh process: poisson elasticity
 #
 # Idiomatic fast path of Ferrite's tutorials: CellValues, a preallocated matrix, start_assemble/assemble!, threading
 # over the colors of `create_coloring` with one scratch (cell cache, values, local arrays, assembler) per task, serial
@@ -10,7 +11,7 @@
 # no coloring for them: those cases run on one thread only. The nonlinear Jacobian is derived by hand.
 const tload = @elapsed using Ferrite
 using SparseArrays, LinearAlgebra, AlgebraicMultigrid, Krylov
-include(joinpath(@__DIR__, "common.jl"))
+include(joinpath(@__DIR__, "..", "common.jl"))
 using .Bench
 import .Bench: a, B, μ, λ, T0, σ, source, rhs
 

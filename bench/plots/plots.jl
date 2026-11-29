@@ -74,7 +74,7 @@ function assembly(R, mode, T, out)
           font = :bold, fontsize = 15)
     legend!(fig[2, 1:2], th, libs)
     for (j, t) in enumerate((1, T))
-        ax = Axis(fig[3, j]; chrome(th; title = t == 1 ? "1 thread" : "$t threads (DOLFINx: $t MPI ranks)",
+        ax = Axis(fig[3, j]; chrome(th; title = t == 1 ? "1 thread" : "$t threads (DOLFINx, Gridap: $t MPI ranks)",
                   xscale = log10, xticks = xt, yticks = (1:n, j == 1 ? last.(CASES) : fill("", n)), yreversed = true,
                   ygridvisible = false, leftspinevisible = false, ytickcolor = :transparent)...)
         xlims!(ax, lo, hi)
@@ -90,7 +90,7 @@ function assembly(R, mode, T, out)
         end
     end
     nc = replace(string(pick(R, "MicroFE", "Poisson q2", 1).cells), r"(?<=\d)(?=(\d{3})+$)" => " ")
-    Label(fig[4, 1:2], "Unit cube, $nc tetrahedra, P1, 4-point rule. Gridap and Ferrite's facet loops run on one thread only.";
+    Label(fig[4, 1:2], "Unit cube, $nc tetrahedra, P1, 4-point rule. Gridap at $T: GridapDistributed on $T MPI ranks. Ferrite's facet loops run on one thread only.";
           halign = :left, color = th.muted, fontsize = 11)
     rowgap!(fig.layout, 1, 6)
     rowgap!(fig.layout, 2, 10)
@@ -100,10 +100,10 @@ end
 
 function scaling(R, mode, out)
     th = theme(mode)
-    libs = filter(l -> l != "Gridap" && any(r -> r.lib == l, R), LIBS)
+    libs = filter(l -> any(r -> r.lib == l, R), LIBS)
     ts = sort(unique(r.threads for r in R if r.case == "Poisson q2"))
     fig = Figure(; size = (900, 330), backgroundcolor = :transparent, fontsize = 13)
-    Label(fig[1, 1:length(SCALING)], "Strong scaling: assembly time (ms) against threads (log–log; DOLFINx: MPI ranks)";
+    Label(fig[1, 1:length(SCALING)], "Strong scaling: assembly time (ms) against threads (log–log; DOLFINx, Gridap: MPI ranks)";
           halign = :left, color = th.primary, font = :bold, fontsize = 15)
     legend!(fig[2, 1:length(SCALING)], th, libs)
     for (j, (c, name)) in enumerate(SCALING)
@@ -127,7 +127,7 @@ function scaling(R, mode, out)
                      strokecolor = th.page, strokewidth = 1.5)
         end
     end
-    Label(fig[4, 1:length(SCALING)], "Same mesh as above. Ferrite's interface loop is serial (one point). Gridap assembles serially and is not shown.";
+    Label(fig[4, 1:length(SCALING)], "Same mesh as above. Gridap: serial at 1, GridapDistributed beyond. Ferrite's interface loop is serial (one point).";
           halign = :left, color = th.muted, fontsize = 11)
     rowgap!(fig.layout, 1, 6)
     rowgap!(fig.layout, 2, 10)

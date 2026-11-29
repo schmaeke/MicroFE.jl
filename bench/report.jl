@@ -38,8 +38,8 @@ function report(csv, md = joinpath(dirname(csv), "report.md"))
     n = maximum(r.n for r in R)
     io = IOBuffer()
     println(io, "# Benchmark report\n\n$(6n^3) tetrahedra (n = $n). Times in ms: the least of 3 runs after a warm-up (end-to-end solve: ",
-            "of 2). ✗ marks a failed check. DOLFINx runs on MPI ranks instead of threads; Gridap, and Ferrite's facet loops, ",
-            "run on one thread only.\n\nVersions: ", join(("$l $(first(r.version for r in R if r.lib == l))" for l in libs), ", "), "\n")
+            "of 2). ✗ marks a failed check. DOLFINx, and Gridap beyond one thread (GridapDistributed), run on MPI ranks ",
+            "instead of threads; Ferrite's facet loops run on one thread only.\n\nVersions: ", join(("$l $(first(r.version for r in R if r.lib == l))" for l in libs), ", "), "\n")
     println(io, "## One thread vs $T threads (ranks)\n")
     table(io, ["case"; ["$l 1" for l in libs]; ["$l $T" for l in libs if any(r -> r.lib == l && r.threads == T, R)]],
           [[c; [cell(find(R, l, c, 1)) for l in libs]; [cell(find(R, l, c, T)) for l in libs if any(r -> r.lib == l && r.threads == T, R)]]

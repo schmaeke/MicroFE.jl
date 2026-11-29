@@ -31,7 +31,7 @@ function sh(cmd; T = 1)
 end
 
 # environments and system information
-const projects = [p for (p, ls) in (("", ("microfe", "ferrite")), ("gridap", ("gridap",))) if any(in(libs), ls)]
+const projects = filter(in(libs), ["microfe", "ferrite", "gridap"])
 for p in projects
     sh(`$julia --project=$(env(p)) -e 'using Pkg; Pkg.instantiate(); Pkg.precompile()'`)
 end
@@ -46,22 +46,25 @@ end
 
 # time to first assembly: fresh processes, one thread
 for case in ("poisson", "elasticity")
-    "microfe" in libs && sh(`$julia --project=$(env("")) -t 1 $(env("microfe.jl")) ttfx $case`)
-    "ferrite" in libs && sh(`$julia --project=$(env("")) -t 1 $(env("ferrite.jl")) ttfx $case`)
+    "microfe" in libs && sh(`$julia --project=$(env("microfe")) -t 1 $(env("microfe/microfe.jl")) ttfx $case`)
+    "ferrite" in libs && sh(`$julia --project=$(env("ferrite")) -t 1 $(env("ferrite/ferrite.jl")) ttfx $case`)
     "gridap" in libs && sh(`$julia --project=$(env("gridap")) -t 1 $(env("gridap/gridap.jl")) ttfx $case`)
     "dolfinx" in libs && isdir(dolfinx) && sh(`$(joinpath(dolfinx, "bin", "python")) $(env("dolfinx/bench_dolfinx.py")) ttfx $case`)
 end
 "microfe" in libs && for case in ("stokesR", "navierstokes")
-    sh(`$julia --project=$(env("")) -t 1 $(env("microfe.jl")) ttfx $case`)
+    sh(`$julia --project=$(env("microfe")) -t 1 $(env("microfe/microfe.jl")) ttfx $case`)
 end
 
 # the cases, one process per library and thread count
 for t in threads
     T = parse(Int, t)
-    "microfe" in libs && sh(`$julia --project=$(env("")) -t $t $(env("microfe.jl")) $n $cases`; T)
-    "microfe" in libs && isempty(cases) && sh(`$julia --project=$(env("")) -t $t $(env("microfe.jl")) $n extra`; T)
-    "ferrite" in libs && sh(`$julia --project=$(env("")) -t $t $(env("ferrite.jl")) $n $cases`; T)
+    "microfe" in libs && sh(`$julia --project=$(env("microfe")) -t $t $(env("microfe/microfe.jl")) $n $cases`; T)
+    "microfe" in libs && isempty(cases) &&
+        sh(`$julia --project=$(env("microfe")) -t $t $(env("microfe/microfe.jl")) $n extra`; T)
+    "ferrite" in libs && sh(`$julia --project=$(env("ferrite")) -t $t $(env("ferrite/ferrite.jl")) $n $cases`; T)
+    # Gridap: serial on one thread, GridapDistributed on T MPI ranks (one thread each) for T > 1
     "gridap" in libs && T == 1 && sh(`$julia --project=$(env("gridap")) -t 1 $(env("gridap/gridap.jl")) $n $cases`)
+    "gridap" in libs && T > 1 && sh(`$julia --project=$(env("gridap")) $(env("gridap/gridap_mpi.jl")) ranks=$t $n $cases`)
     "dolfinx" in libs && isdir(dolfinx) && sh(`$(joinpath(dolfinx, "bin", "mpiexec")) -bind-to core -n $t $(joinpath(dolfinx, "bin", "python")) $(env("dolfinx/bench_dolfinx.py")) $n $cases`)
 end
 
