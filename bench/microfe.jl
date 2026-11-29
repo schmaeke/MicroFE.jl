@@ -21,11 +21,7 @@ el(u, v, _) = 2μ * ε(u) ⋅ ε(v) + λ * div(u) * div(v)
 nl(T, S, _) = (1 + T^2) * ∇(T) ⋅ ∇(S) + exp(T) * S
 stokes((u, p), (v, q), (; h)) = ∇(u) ⋅ ∇(v) - p * div(v) - q * div(u) - 0.1 * h^2 * ∇(p) ⋅ ∇(q)
 stokesR((u, p, l), (v, q, k), r) = stokes((u, p), (v, q), r) + l * q + k * p
-# Navier–Stokes in two integrands (two linearize! calls): in one, inference gives up and assembly allocates; viscous and
-# pressure-coupling terms in one integrand fail too, so the split is viscous + stabilization, convection + coupling
-nsa((u, p), (v, q), (; h)) = 0.01 * ∇(u) ⋅ ∇(v) - 0.1 * h^2 * ∇(p) ⋅ ∇(q)
-nsb((u, p), (v, q), _) = (∇(u) * u) ⋅ v - p * div(v) - q * div(u)
-ns!(J, r, uh, X) = (linearize!(J, r, nsa, uh, X); linearize!(J, r, nsb, uh, X))
+ns((u, p), (v, q), (; h)) = 0.01 * ∇(u) ⋅ ∇(v) + (∇(u) * u) ⋅ v - p * div(v) - q * div(u) - 0.1 * h^2 * ∇(p) ⋅ ∇(q)
 
 function ttfx(case, csv)
     t = @elapsed begin
@@ -40,7 +36,7 @@ function ttfx(case, csv)
             assemble!(sparsity(X, X), stokesR, X, X)
         else
             X = (u, p)
-            ns!(sparsity(X, X), zeros(MicroFE.ndofs(X)), FEFunction(X, 0.1 * sin.(1:MicroFE.ndofs(X))), X)
+            linearize!(sparsity(X, X), zeros(MicroFE.ndofs(X)), ns, FEFunction(X, 0.1 * sin.(1:MicroFE.ndofs(X))), X)
         end
     end
     record("MicroFE", version, "ttfx load", tload; n = 4, cells = 1, csv)
@@ -160,7 +156,7 @@ function extra(row, m, u)
         GC.gc()
     end
     A, res, uh = sparsity(X, X; on = (Cells(),)), zeros(MicroFE.ndofs(X)), FEFunction(X, 0.1 * sin.(1:MicroFE.ndofs(X)))
-    row("Navier-Stokes linearize! q2", best(() -> (fresh!(A); fill!(res, 0); ns!(A, res, uh, X)));
+    row("Navier-Stokes linearize! q2", best(() -> (fresh!(A); fill!(res, 0); linearize!(A, res, ns, uh, X)));
         cells = length(ms.cells), dofs = MicroFE.ndofs(X))
 end
 

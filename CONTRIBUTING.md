@@ -116,6 +116,20 @@ Every change must meet these before it is merged:
   one kernel serves every field combination. Entries whose result `isa Zero` are skipped.
 - Integrands are called as `value(@inline f(args..., p))`: inlining at the call site removes unused gradient work
   (without it Stokes runs about 3× slower). The quadrature degree reaches `rule` as a `Val` through a function barrier.
+- The path from `run!` to the integrand is inlined too, so that the compiler drops the geometry and record fields an
+  integrand does not use: `geometry`, `diam`, `facetgeometry` and the closures of `item`, `loc!`, the closures of
+  `pass!`, and `pass!` itself at the vector call site only. Compiled as calls, they computed G, h and all points on
+  every item (vector forms were 6× slower). `pass!` is not `@inline` at its definition: inlined into every matrix pass,
+  it made Stokes 15 % slower. `dot` of shapes is `@inline`: the generic `dot(::Number, ::Number)` is a call, which kept
+  the gradient parts of products (the nonlinear residual was 3× slower).
+- Mixed tags: in `linearize!`, gradient terms (`∇` removes `ShapeTag`) and value terms of an integrand are duals with
+  different tags. ForwardDiff's `x - y` for a lower-tag `x` and a shape `y` negates the partials of `y`, and its
+  promotion converts partials to a common type; both recurse through the same method one nesting level down with
+  longer tuples (D partials outside, L inside), so inference widens them ("bounded recursion") and the integrand runs
+  by dynamic dispatch. It hit some groupings of terms and not others (`∇u ⋅ ∇v - p div v` did, `(∇u u) ⋅ v - p div v`
+  did not), and only when the inner method was not inferred before in the session. `shapes.jl` subtracts as adding the
+  negation and promotes entry by entry for `ShapeTag`, which keeps ForwardDiff's methods off these types (tested in
+  "allocation check").
 - Bilinearity of matrix forms is checked once per call, on the first item: the vector form with a zero trial function
   must vanish (a per-entry check in the hot loop cost 17 %). Integrand results must be numbers: `sc` dispatches on the
   result type, so the check costs nothing in the loop. `MethodError`s from integrands get hints registered in `__init__`

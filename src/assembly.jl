@@ -95,12 +95,13 @@ constant (a literal) for type stability.
   allocates, a warning (once per integrand and domain in a session) gives the bytes per cell or facet and the methods
   of the integrand with their locations. Results are correct, but assembly is several times slower (a compressible
   Navier–Stokes residual in one integrand: 1.9 MB per cell, 7× slower). There are two causes:
-  - The integrand is not inferred and runs by dynamic dispatch. Besides the causes above, inference gives up on very
-    large integrands, and it can also fail in helper functions shared by several integrands, depending on what else was
-    compiled in the session: the same integrand may be fast in a fresh session and slow after another one. Remedies:
-    split a large integrand into several `assemble!` or `linearize!` calls into the same matrix and vector (one per
-    term or domain), put `@noinline` on large helper functions so that each is inferred on its own, and run from a
-    fresh session.
+  - The integrand is not inferred and runs by dynamic dispatch. Besides the causes above, inference widens calls that
+    recurse through nested types (methods of other packages applied to dual numbers, for instance), and whether it does
+    depends on what else was compiled in the session: the same integrand may be fast in a fresh session and slow after
+    another one. MicroFE avoids the known cases of its own arithmetic (gradient and value terms combined in
+    `linearize!`). Remedies: split the integrand into several `assemble!` or `linearize!` calls into the same matrix and
+    vector (one per term or domain; which terms go together matters more than size), put `@noinline` on large helper
+    functions so that each is inferred on its own, and run from a fresh session.
   - The integrand is inferred but creates heap arrays: `Vector`s, such as from broadcasting a point or gradient with a
     range or a `Vector` (`x .* (1:2)`, `sinpi.(x .+ (0:d-1) ./ 4)`), from `collect`, `[a, b]` or `zeros(n)` (the
     compiler removes some of these allocations, but not all). Remedies: static arrays (`SA[a, b]`, `SVector{d}(…)`),
@@ -363,12 +364,12 @@ nd(X, c) = map((Y, o) -> map(e -> o .+ Y.dofs[e], c), fields(X), offsets(X))
 # item data: cells, sides (geometry, barycentric map from the first side), per point barycentrics per side, weights, records
 @inline function item(m::Mesh{D,N}, d, i, p) where {D,N}
     c = cl(m, d, i)
-    S = map((e, P) -> (geometry(coords(m, e)), P), c, (I, m.cells[c[end]] .== m.cells[c[1]]'))
+    S = map(@inline((e, P) -> (geometry(coords(m, e)), P)), c, (I, m.cells[c[end]] .== m.cells[c[1]]'))
     g, xs, k = S[1][1], coords(m, c[1]), d isa Cells ? 0 : Int(m.floc[i][1])
     a = d isa Cells ? g : facetgeometry(g, xs, k)
     λs, ws = d isa Cells ? rule(Val(N), p) : facetrule(Val(N), p, k)
     c, S, map(λ -> map(s -> s[2] * λ, S), λs), ws * a.vol,
-    map(λ -> merge((; x = sum(λ .* xs), a.h), d isa Cells ? (; cell = i, tag = m.ctag[i]) : (; a.n, facet = i, tag = m.ftag[i])), λs)
+    map(@inline(λ -> merge((; x = sum(λ .* xs), a.h), d isa Cells ? (; cell = i, tag = m.ctag[i]) : (; a.n, facet = i, tag = m.ftag[i]))), λs)
 end
 
 # value of field Y with local coefficients u at barycentrics λ of a cell with geometry g. A leaf `(tag, u)` is seeded with
@@ -488,7 +489,7 @@ rg(t) = (:)(extrema([o + i for a in t for (Y, o) in zip(fields(fs(a)), offsets(f
 
 # Local form of item `it`, added to A and b. Test functions of R fields write to Q[1] (with R trial functions) and Q[2]
 # instead: these entries are the same for all items, so they race in a parallel color.
-function loc!(A, b, f::F, args, it, Q = (A, b)) where {F}
+@inline function loc!(A, b, f::F, args, it, Q = (A, b)) where {F}
     Ds = map(a -> nd(fs(a), it[1]), args)
     Gs = map((a, D) -> a isa FEFunction ? ga(something(a.u), D) : D, args, Ds)
     map(args, Ds, Gs, vals(args)) do a, D, G, q
@@ -497,15 +498,16 @@ function loc!(A, b, f::F, args, it, Q = (A, b)) where {F}
             pass!(A, nothing, f, args, Ds, rp(Gs, rp(G, (nothing, g isa Zero ? nothing : g), j, s), q), it, (d, bo(a.fields, D, j, s)...), Y isa Field{-1} ? Q[1] : A)
         end end
     end
-    A === nothing || b !== nothing ? pass!(nothing, b, f, args, Ds, Gs, it, (), Q[2]) : 0.0
+    A === nothing || b !== nothing ? @inline(pass!(nothing, b, f, args, Ds, Gs, it, (), Q[2])) : 0.0
 end
 
 # one evaluation of the local 1-form (or 0-form) per test leaf, added to b, or its partials to the columns `cols` of A;
 # test leaves of R fields write to Q
 function pass!(A, b, f::F, args, Ds, Gs, (_, S, Λs, ws, ps), cols, Q) where {F}
-    cs = map(Λ -> map((a, G) -> a isa FEFunction ? cv(a.fields, G, S, Λ) : nothing, args, Gs), Λs)
+    cs = map(@inline(Λ -> map(@inline((a, G) -> a isa FEFunction ? cv(a.fields, G, S, Λ) : nothing), args, Gs)), Λs)
     all(a -> a isa FEFunction, args) && return sum(map((x, w, p) -> w * sc(value(@inline f(x..., p))), cs, ws, ps))
     map(args, Ds) do X, D
+        @inline
         X isa FEFunction || map(fields(X), D, vals(D)) do Y, t, j; @inline; map(t, vals(t)) do d, s
             @inline
             T = Y isa Field{-1} ? Q : something(A, b)

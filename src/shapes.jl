@@ -8,7 +8,7 @@
 
 import Base: +, -, *, /, ^, adjoint, transpose, getindex, div
 import LinearAlgebra: dot, cross, tr
-import ForwardDiff: Dual, ≺
+import ForwardDiff: Dual, Partials, ≺
 
 struct ShapeTag end
 ≺(::Type{ShapeTag}, ::Type) = false
@@ -53,6 +53,18 @@ for f in (:+, :-, :adjoint, :transpose, :tr, :∇, :curl, :inside, :outside)
     @eval $f(z::Zero) = z
 end
 getindex(z::Zero, _...) = z
+# Arithmetic of evaluated arguments with each other and with plain or lower-tag duals. Products inline, so that the
+# unused gradient parts are eliminated. Mixed-tag operations (a gradient term minus or plus a value term) would go
+# through ForwardDiff's `-(::Partials)` and `convert(::Type{Partials}, …)`, which recurse through the same call one
+# nesting level down with longer tuples: inference widens them ("bounded recursion"), and the integrand runs by
+# dynamic dispatch. Promoting entry by entry and subtracting as adding the negation keep each call at one level.
+for (A, B) in ((Dual{ShapeTag}, Number), (Number, Dual{ShapeTag}), (Dual{ShapeTag}, Dual{ShapeTag}))
+    @eval @inline dot(a::$A, b::$B) = conj(a) * b
+end
+@inline Dual{ShapeTag}(v, p::Partials) = Dual{ShapeTag}(promote(v, p.values...)...)
+@inline Dual{ShapeTag}(v::V, p::Partials{N,V}) where {N,V} = Dual{ShapeTag,V,N}(v, p)
+@inline -(x::Dual, y::Dual{ShapeTag}) = x + -y
+@inline -(x::Dual{ShapeTag}, y::Dual{ShapeTag}) = x + -y
 
 """
     sides(a, b)

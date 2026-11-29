@@ -13,7 +13,7 @@ Geometry of the affine simplex with vertices `xs` (topological dimension `d = N-
 
 Pure StaticArrays, allocation-free; no BLAS/LAPACK.
 """
-function geometry(xs)
+@inline function geometry(xs)
     J = reduce(hcat, popfirst(xs)) .- xs[1]
     P = inv(J'J) * J'
     (G = [-sum(P; dims = 1); P], vol = √det(J'J) / factorial(size(J, 2)), h = diam(xs))
@@ -24,7 +24,7 @@ end
 
 Diameter of the vertex set `xs` (longest distance between two vertices), unrolled over the vertex pairs.
 """
-diam(xs::SVector{N}) where {N} = √maximum(ntuple(k -> ((i, j) = divrem(k - 1, N); i < j ? sum(abs2, xs[i+1] - xs[j+1]) : zero(eltype(xs[1]))), Val(N^2)))
+@inline diam(xs::SVector{N}) where {N} = √maximum(ntuple(k -> ((i, j) = divrem(k - 1, N); i < j ? sum(abs2, xs[i+1] - xs[j+1]) : zero(eltype(xs[1]))), Val(N^2)))
 
 """
     facetgeometry(g, xs, k) -> (; n, vol, h)
@@ -38,7 +38,7 @@ Geometry of the facet of the cell with vertices `xs` and `g = geometry(xs)` that
 
 Points on the facet are `facetrule(Val(N), degree, k)`.
 """
-function facetgeometry(g, xs, k)
+@inline function facetgeometry(g, xs, k)
     k = Int(k)
     a = g.G[k, :]
     (n = -normalize(a), vol = (length(xs) - 1) * g.vol * norm(a), h = diam(deleteat(xs, k)))

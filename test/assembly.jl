@@ -352,6 +352,18 @@ untypedscale = 2.0
     @test_logs assemble!(0.0, (w, _) -> w^2, uh)
     @test_logs linearize!(A, b, (w, v, (; n)) -> avg(w)^2 * jump(v) * n[1], uh, u; on = Interior())
     @test_logs linearize(((w, a), (v, k), _) -> (w^2 + a) * (v + k), qh, Q)
+    # gradient terms minus or plus value terms (mixed dual tags in linearize!, which ForwardDiff's subtraction and
+    # promotion of partials made inference widen) in the groupings that allocated; the Jacobian is the matrix
+    m3 = cubemesh(3, 3, 3)
+    X = (Field(m3, P1, 3), Field(m3, P1))
+    Xh = FEFunction(X, 0.1 * sin.(1:ndofs(X)))
+    sub((u, p), (v, q), _) = ∇(u) ⋅ ∇(v) - p * div(v) - q * div(u)
+    pro((u, p), (v, q), (; h)) = -p * div(v) - q * div(u) - h^2 * ∇(p) ⋅ ∇(q)
+    for f in (sub, pro)
+        J3, r3 = @test_logs linearize(f, Xh, X)
+        @test SparseMatrixCSC(J3) ≈ SparseMatrixCSC(assemble(f, X, X)) rtol = 1e-14
+        @test r3 ≈ J3 * Xh.u
+    end
     @test_logs assemble(p -> p.h, m; on = Boundary("x1-"))
     @test_logs assemble((w, v, _) -> w * v, u, u; on = Cells(x -> x[1] < 0.5))
     # the check itself allocates nothing, also for integrands that capture data (a closure passed on unspecialized is boxed)
