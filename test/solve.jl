@@ -1,4 +1,4 @@
-using LinearAlgebra
+using LinearAlgebra, StaticArrays
 
 @testset "Dirichlet solve, linear exact solution" begin
     m = cubemesh(0:0.25:1, 0:0.25:1)
@@ -30,4 +30,14 @@ end
     end
     @test res[end] < 1e-12 && length(res) <= 7
     @test res[end-1] < 1e-4 * sqrt(res[end-2])   # quadratic convergence
+end
+
+@testset "README example" begin
+    # the code of the README's "Example" section, verbatim
+    mesh = cubemesh(32, 32)
+    X = Field(mesh, P1; dirichlet = Boundary())
+    A = assemble((u, v, _) -> ∇(u) ⋅ ∇(v), X, X)
+    b = assemble((v, _) -> v, X)
+    uh = solve!(FEFunction(X), A, b)
+    @test uh(SVector(0.5, 0.5)) ≈ 0.0737 atol = 5e-5   # the value the README states
 end
