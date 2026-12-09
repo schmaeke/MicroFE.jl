@@ -22,8 +22,9 @@ their rows: `julia --project=bench/microfe -t 8 bench/microfe/microfe.jl 45 Pois
 `bench/ferrite/ferrite.jl` (environment `bench/ferrite`), `bench/gridap/gridap.jl` (`bench/gridap`; on N MPI ranks
 `julia --project=bench/gridap bench/gridap/gridap_mpi.jl ranks=N 45 Poisson`) and `bench/dolfinx/bench_dolfinx.py`.
 
-Benchmarks of the full size take about 15 minutes and use all cores: use a machine you can occupy for that long. On 8 cores, `run.jl` measures 1, 2, 4
-and 8 threads, the counts of the gate in `CONTRIBUTING.md` and of the figures in the README.
+Full-size runs take about 15 minutes on all cores, so use a machine you can occupy for that long (the runs of the README
+figures had 40 GB of memory). On 8 cores, `run.jl` measures 1, 2, 4 and 8 threads, the counts of the gate in
+`CONTRIBUTING.md` and of the figures in the README.
 
 **Figures.** `bench/plots/plots.jl` draws the figures of the README from a `results.csv`, in a light and a dark
 version (`docs/bench-{assembly,scaling}-{light,dark}.svg`). It has its own environment with CairoMakie, which the
@@ -37,14 +38,16 @@ julia --project=bench/plots bench/plots/plots.jl run1/results.csv run2/results.c
 
 With several runs, every point is the least time over them. Multi-thread times on a shared machine vary by up to a
 factor of 1.5 from run to run, more than single-thread times; the least of several runs is the closest to what each
-library can do. `bench/plots/results.csv` holds the data of the README figures: the least time per row over two runs on an AMD Ryzen 9 9950X limited to 8 cores, and `bench/plots/system.txt` the versions.
+library can do. `bench/plots/results.csv` holds the data of the README figures: the least time per row over two runs
+on an AMD Ryzen 9 9950X limited to 8 cores, and `bench/plots/system.txt` the versions.
 
 **Environments.** Every library has a directory with its script and its own environment, so that no reference can
 hold back the versions another is measured with: `bench/microfe/` (MicroFE from `../..`), `bench/ferrite/` and
 `bench/gridap/` (Gridap, and GridapDistributed, PartitionedArrays and MPI.jl with its own MPICH for the MPI rows), each
 with AlgebraicMultigrid and Krylov for the end-to-end solve. `bench/` itself holds the driver (`run.jl`), the report
 (`report.jl`) and the problem data (`common.jl`), which need no packages. DOLFINx comes from conda-forge, in the
-environment `$DOLFINX_ENV` (default `~/microfe-bench/env`; `run.jl` skips DOLFINx without it):
+environment `$DOLFINX_ENV` (default `~/microfe-bench/env`; `run.jl` skips DOLFINx without it). The micromamba URL
+below is for Linux on x86-64 (`linux-64`); other platforms have their own (e.g. `osx-arm64`):
 
 ```sh
 curl -Ls https://micro.mamba.pm/api/micromamba/linux-64/latest | tar -xj bin/micromamba
