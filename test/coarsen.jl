@@ -93,6 +93,10 @@ end
         m = refine(m, [argmin(e -> cmid(coords(m, e))[1] + cmid(coords(m, e))[2], eachindex(m.cells))])[1]
     end
     @test_throws "cannot be bisected more than 64 times" refine(m, [argmin(e -> cmid(coords(m, e))[1] + cmid(coords(m, e))[2], eachindex(m.cells))])
+    # for d ≥ 8 the limit is that of gen::UInt8, not 32d: a cell at gen 255 stops with the limit's error
+    x8 = [SVector{8}(ntuple(j -> Float64(j == i), 8)) for i in 0:8]
+    m = MicroFE.mesh(x8, [SVector{9,Int32}(1:9)]; gen = [255], path = [0])
+    @test_throws "cannot be bisected more than 255 times" refine(m, [1])
 end
 
 @testset "partial coarsening" begin

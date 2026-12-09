@@ -23,12 +23,13 @@ refinement.
 Algorithm: Maubach's bisection rule on the color-sorted vertex order set up by [`Mesh`](@ref) (Diening, Gehring,
 Storn 2026): a cell `(v₀, …, v_d)` with `g` previous bisections is split at the midpoint of `(v₀, v_γ)`,
 `γ = d - g mod d`. The closure bisects every cell containing an edge split in this call until none is left. Cells can
-be bisected up to `32 max(d, 2)` times (the capacity of the bisection path that [`coarsen`](@ref) needs).
+be bisected up to `min(32 max(d, 2), 255)` times (the capacity of the bisection path that [`coarsen`](@ref) needs, and
+of the 8-bit `gen`).
 """
 function refine(m::Mesh{D,N}, marked) where {D,N}
     # t: per cell its vertices, gen, path, tags of the facets opposite each vertex, parent; s[v]: the number of cells before
     # the last iteration that split an edge at vertex v
-    x, k, M, t, z = copy(m.x), marks(m, marked), Dict{NTuple{2,Int32},Int32}(), state(m), 32max(N - 1, 2)
+    x, k, M, t, z = copy(m.x), marks(m, marked), Dict{NTuple{2,Int32},Int32}(), state(m), min(32max(N - 1, 2), 255)
     s = zeros(Int, length(x))
     while any(k)
         l = length(t)

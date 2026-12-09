@@ -195,8 +195,8 @@ numbers are the printed pages of DGS. Sources in detail: `LITERATURE.md`.
   dictionary, until none is left (Stevenson 2008, Sect. 5; equivalent to DGS Alg. 3). After the first iteration only
   cells bisected last time, their children and cells with two vertices at which edges were just split are checked
   (threaded). Facet tags are inherited through the same dictionary.
-- **Path:** bisections with `γ ≤ 2` append the child index to `path` (`32 max(d, 2)` bisections fit); for `γ ≤ 2` the
-  parent's vertex order cannot be recovered from the children.
+- **Path:** bisections with `γ ≤ 2` append the child index to `path` (`32 max(d, 2)` bisections fit; `gen::UInt8`
+  caps it at 255 for `d ≥ 8`); for `γ ≤ 2` the parent's vertex order cannot be recovered from the children.
 - **Coarsening:** the sibling of a first child `c` is its neighbor `n` across the facet opposite `c[1]` with equal
   `gen`, `deleteat(n, γ) == deleteat(c, 1)`, equal tags and, for `γ ≤ 2`, an even path. A vertex is removed when all
   cells around it are marked, paired and have it as their newest vertex. Refining and then coarsening everything
