@@ -1,5 +1,6 @@
 name = "MicroFE"
 uuid = "ac313e08-3994-4592-930b-306e32ba4cf8"
+authors = ["Jan Niklas Schmäke"]
 version = "0.1.0"
 
 [deps]

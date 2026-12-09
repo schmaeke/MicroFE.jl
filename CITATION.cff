@@ -1,0 +1,11 @@
+cff-version: 1.2.0
+message: "If you use this software, please cite it as below."
+title: MicroFE.jl
+abstract: "Compact finite elements on simplices of any dimension in Julia, fast on one thread and on many."
+authors:
+  - given-names: Jan Niklas
+    family-names: Schmäke
+version: 0.1.0
+license: MIT
+repository-code: "https://github.com/schmaeke/MicroFE.jl"
+type: software
