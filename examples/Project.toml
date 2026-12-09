@@ -8,4 +8,4 @@ WriteVTK = "64499a7a-5c06-52f2-abe2-ccb03c286192"
 
 [sources]
 MicroFE = {path = ".."}
-SimplexAdapt = {path = "../../SimplexAdapt.jl"}
+SimplexAdapt = {url = "https://github.com/WeakForm/SimplexAdapt.jl"}

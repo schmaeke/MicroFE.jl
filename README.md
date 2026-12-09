@@ -17,7 +17,7 @@ Compact finite elements on simplices of any dimension in Julia, fast on one thre
 - Meshes of any dimension, also embedded surfaces: box meshes, Gmsh import, periodic meshes, submeshes and boundary meshes
 - Exact sections by hyperplanes and level sets, e.g. of space-time meshes at an instant (for output of 4D meshes)
 - Conforming local refinement by bisection, coarsening and field transfer; anisotropic metric remeshing through
-  SimplexAdapt.jl (extension)
+  [SimplexAdapt.jl](https://github.com/WeakForm/SimplexAdapt.jl) (extension)
 - Threaded, allocation-free assembly; VTK output through WriteVTK
 
 Solvers are not included: you get sparse matrices, residuals, Jacobians and dof sets to use with any solver.

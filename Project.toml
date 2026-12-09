@@ -33,7 +33,7 @@ WriteVTK = "1"
 julia = "1.13"
 
 [sources]
-SimplexAdapt = {path = "../SimplexAdapt.jl"}
+SimplexAdapt = {url = "https://github.com/WeakForm/SimplexAdapt.jl"}
 
 [extras]
 SimplexAdapt = "f43605f2-6a53-46c0-aae7-75e1b793f14c"
