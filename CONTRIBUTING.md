@@ -63,6 +63,7 @@ Every change must meet these before it is merged:
 - P1 assembly is at least as fast as Ferrite, and threaded assembly reaches ≥ 70 % parallel efficiency at 8 threads
   (`bench/run.jl` on 8 cores, which measures 1, 2, 4 and 8 threads; usage in `bench/README.md`;
   `libs=microfe,ferrite` suffices for the gate). The other references (Gridap, DOLFINx) are reported, not gated.
+  Contributors without an 8-core machine may ask the maintainers to run the benchmark for them.
 - The score change is reported and justified.
 - Contracts (the data layout and invariants below, and the public API) change only by maintainer decision, and this
   file is updated with them.

@@ -1,5 +1,8 @@
 # MicroFE.jl
 
+[![CI](https://github.com/schmaeke/MicroFE.jl/actions/workflows/CI.yml/badge.svg?branch=main)](https://github.com/schmaeke/MicroFE.jl/actions/workflows/CI.yml?query=branch%3Amain)
+[![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
+
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/banner-dark.png">
   <img alt="Density of the double Mach reflection at t = 0.2, fading into the adaptively bisected mesh that follows the shocks" src="docs/banner-light.png">
