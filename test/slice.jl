@@ -3,7 +3,7 @@ using MicroFE, StaticArrays, LinearAlgebra, Test
 using MicroFE: coords, geometry, P
 import WriteVTK
 
-vol(m) = sum(e -> geometry(coords(m, e)).vol, eachindex(m.cells))
+smeas(m) = sum(e -> geometry(coords(m, e)).vol, eachindex(m.cells))
 # measure of the boundary facets (points of d = 1 counted): a non-conforming split shows up as extra boundary
 bmeas(m::Mesh{D,N}) where {D,N} = sum(f -> N == 2 ? 1.0 : geometry(deleteat(coords(m, m.fcell[f][1]), m.floc[f][1])).vol, findall(f -> f[2] == 0, m.fcell); init = 0.0)
 minvol(m) = minimum(e -> geometry(coords(m, e)).vol, eachindex(m.cells))
@@ -29,7 +29,7 @@ end
     m = cubemesh(n...)
     s, r = slice(m, p)
     @test s isa Mesh{length(n) - 1,length(n)}
-    @test vol(s) ≈ A
+    @test smeas(s) ≈ A
     @test bmeas(s) ≈ L
     @test minvol(s) > 1e-8
     exact(m, s, r, f)
@@ -42,13 +42,13 @@ end
     end
     for c in (0.5, 0.4375, 0.3)
         s, r = slice(m, 2 => c)
-        @test vol(s) ≈ 1
+        @test smeas(s) ≈ 1
         @test bmeas(s) ≈ 4
         exact(m, s, r, f)
     end
     L = submesh(cubemesh(4, 4, 4), x -> !(x[1] < 0.5 && x[2] < 0.5))
-    @test vol(slice(L, 1 => 0.5)[1]) ≈ 1
-    @test vol(slice(L, 1 => 0.0)[1]) ≈ 0.5
+    @test smeas(slice(L, 1 => 0.5)[1]) ≈ 1
+    @test smeas(slice(L, 1 => 0.0)[1]) ≈ 0.5
     @test bmeas(slice(L, 3 => 0.25)[1]) ≈ 4
     # 4D refined (space-time with local refinement)
     m = cubemesh(3, 3, 3, 3)
@@ -57,7 +57,7 @@ end
     end
     for c in (0.5, 1 / 3, 0.41)
         s, r = slice(m, 4 => c)
-        @test vol(s) ≈ 1
+        @test smeas(s) ≈ 1
         @test bmeas(s) ≈ 6
         exact(m, s, r, f)
     end
@@ -68,7 +68,7 @@ end
     s1, r1 = slice(m, 4 => 0.3)
     s2, r2 = slice(s1, 1 => 0.6)
     @test s2 isa Mesh{2,3}
-    @test vol(s2) ≈ 1
+    @test smeas(s2) ≈ 1
     uh = interpolate!(FEFunction(Field(m, P1)), f)
     vh = transfer(transfer(uh, r1), r2)
     @test vh.u ≈ f.(r1.lift.(r2.lift.(s2.x)))
@@ -79,7 +79,7 @@ end
     g(x) = sin(2π * x[1]) * cos(2π * x[2]) + x[3]
     s, r = slice(m, 3 => 0.3)
     @test s.period !== nothing && s isa Mesh{2,3}
-    @test vol(s) ≈ 1
+    @test smeas(s) ≈ 1
     @test bmeas(s) == 0
     uh = interpolate!(FEFunction(Field(m, P1)), g)
     vh = transfer(uh, r)
@@ -91,22 +91,22 @@ end
     @test_throws ErrorException slice(m, 1 => 0.5)
     # level set form keeps the lattice
     s, r = slice(m, x -> x[3] - 0.3)
-    @test vol(s) ≈ 1 && bmeas(s) == 0
+    @test smeas(s) ≈ 1 && bmeas(s) == 0
 end
 
 @testset "level sets" begin
     m = cubemesh(6, 6, 6)
     s, r = slice(m, x -> sum(x) - 1.5)          # regular hexagon, side √2/2
     @test s isa Mesh{3,3}
-    @test vol(s) ≈ 3√3 / 4
+    @test smeas(s) ≈ 3√3 / 4
     @test bmeas(s) ≈ 6 * √2 / 2
     exact(m, s, r, f)
     s, r = slice(cubemesh(16, 16, 16), x -> norm(x .- 0.5) - 0.3)   # sphere, approximately
-    @test isapprox(vol(s), 4π * 0.09; rtol = 0.02) && bmeas(s) == 0
+    @test isapprox(smeas(s), 4π * 0.09; rtol = 0.02) && bmeas(s) == 0
     # surface mesh sliced: a curve
     b = boundarymesh(cubemesh(4, 4, 4))
     s, r = slice(b, 3 => 0.5)
-    @test vol(s) ≈ 4 && bmeas(s) == 0
+    @test smeas(s) ≈ 4 && bmeas(s) == 0
 end
 
 @testset "side of facets in the level set" begin
