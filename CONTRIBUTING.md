@@ -40,7 +40,6 @@ block ranges), hanging nodes, distributed memory.
   (Ferrite, Gridap, and DOLFINx through Python), each in its own environment.
 - Dependency changes (`[deps]`, `[compat]`) are decided by the maintainers: propose them with a reason.
 - Develop with Julia 1.13, which `compat` requires (on 1.12 inference, allocation and `periodic` tests fail).
-  SimplexAdapt is not registered yet and comes from `[sources]` (its GitHub repository).
 
 ## Performance
 
