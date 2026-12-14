@@ -212,13 +212,14 @@ function evaluate(uh::FEFunction, ys; outside = :error)
         # box lies around the cell's first vertex), and λ is taken in the cell unwrapped near y.
         y = image(m.period, eltype(m.x)(z))
         λ(e) = (xs = coords(m, e, y); geometry(xs).G * (y - mid(xs)) .+ 1 / length(xs))
-        s, e = maximum(images(m.period, y); init = (-Inf, 1)) do w
-            maximum(view(K, searchsorted(K, G[c(w)] << 32; by = k -> k >> 32)); init = (-Inf, 1)) do k
-                i = k % 2^32
-                p, q = B[i]
-                all(p .≤ w .≤ q) ? (minimum(λ(i)), i) : (-Inf, 1)
-            end
+        # a loop, not nested reductions (a maximum in a maximum), which Julia 1.13.0 does not infer here
+        t = (-Inf, 1)
+        for w in images(m.period, y), k in view(K, searchsorted(K, G[c(w)] << 32; by = k -> k >> 32))
+            i = k % 2^32
+            p, q = B[i]
+            all(p .≤ w .≤ q) && (t = max(t, (minimum(λ(i)), i)))
         end
+        s, e = t
         v = map((Y, o) -> at(Y, uh.u[o .+ Y.dofs[e]], λ(e)), fields(uh.fields), offsets(uh.fields))
         s < -1e-10 ? (outside isa Symbol ? error("evaluate: the point $y lies outside the mesh (pass `outside = NaN`, or another value, to return that value for such points)") : outside) :
         uh.fields isa Field ? v[1] : v
