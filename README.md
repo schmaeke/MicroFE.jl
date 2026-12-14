@@ -27,7 +27,7 @@ Solvers are not included: you get sparse matrices, residuals, Jacobians and dof 
 ## Installation
 
 ```julia
-using Pkg; Pkg.add(url = "https://github.com/schmaeke/MicroFE.jl")
+using Pkg; Pkg.add("MicroFE")
 ```
 
 ## Example
