@@ -2,11 +2,12 @@
 
 [![CI](https://github.com/schmaeke/MicroFE.jl/actions/workflows/CI.yml/badge.svg?branch=main)](https://github.com/schmaeke/MicroFE.jl/actions/workflows/CI.yml?query=branch%3Amain)
 [![Coverage](https://codecov.io/gh/schmaeke/MicroFE.jl/graph/badge.svg)](https://codecov.io/gh/schmaeke/MicroFE.jl)
+[![Docs](https://img.shields.io/badge/docs-stable-blue.svg)](https://microfe.schmaeke.dev/stable/)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 
 <picture>
-  <source media="(prefers-color-scheme: dark)" srcset="docs/banner-dark.png">
-  <img alt="Density of the double Mach reflection at t = 0.2, fading into the adaptively bisected mesh that follows the shocks" src="docs/banner-light.png">
+  <source media="(prefers-color-scheme: dark)" srcset="docs/src/assets/banner-dark.png">
+  <img alt="Density of the double Mach reflection at t = 0.2, fading into the adaptively bisected mesh that follows the shocks" src="docs/src/assets/banner-light.png">
 </picture>
 
 Compact finite elements on simplices of any dimension in Julia, fast on one thread and on many.

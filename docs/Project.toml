@@ -1,0 +1,9 @@
+[deps]
+Documenter = "e30172f5-a6a5-5a46-863b-614d45cd2de4"
+MicroFE = "ac313e08-3994-4592-930b-306e32ba4cf8"
+
+[sources]
+MicroFE = {path = ".."}
+
+[compat]
+Documenter = "1"
