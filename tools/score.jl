@@ -1,6 +1,6 @@
-# Golf score: number of tokens in src/ and ext/, excluding whitespace, comments and docstrings.
+# Code-size score: number of tokens in src/ and ext/, excluding whitespace, comments and docstrings.
 # Lines (non-blank, non-comment, non-docstring) are reported for information only.
-# Usage: julia golf/score.jl [files or directories...]   (default: src ext)
+# Usage: julia tools/score.jl [files or directories...]   (default: src ext)
 using Base.JuliaSyntax: JuliaSyntax, SyntaxNode, parseall, tokenize, kind, children, byte_range, @K_str
 
 function docranges(node, acc = UnitRange{Int}[])

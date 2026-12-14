@@ -1,7 +1,7 @@
 # MicroFE.jl — instructions for coding agents
 
-MicroFE.jl is a code-golf finite element library (P0/P1/R on simplices of any dimension). The rules for everyone are in
-`CONTRIBUTING.md`. Read only what your task needs:
+MicroFE.jl is a finite element library with a minimal code base (P0/P1/R on simplices of any dimension). The rules for
+everyone are in `CONTRIBUTING.md`. Read only what your task needs:
 
 - **Always**, before writing code: the sections "Score", "Code", "Performance" and "Acceptance gates" (short).
 - **For the files you touch:** the "Architecture" table, "Data layout" (the shared contract), and the subsection of your
@@ -18,7 +18,7 @@ MicroFE.jl is a code-golf finite element library (P0/P1/R on simplices of any di
 - **Never add, remove, update or instantiate packages yourself.** That includes editing `[deps]`. Propose it with a
   reason and wait for the maintainers.
 - Develop with the installed Julia (1.13). Never install another Julia version.
-- Before finishing, run `julia --project -e 'using Pkg; Pkg.test()'` and `julia golf/score.jl`.
+- Before finishing, run `julia --project -e 'using Pkg; Pkg.test()'` and `julia tools/score.jl`.
 - Final report: what was implemented, deviations, test results, score change, and allocation/benchmark numbers where
   relevant.
 - Commit to your own branch. End messages with `Assisted-by: <model name> <noreply@anthropic.com>`; never use
