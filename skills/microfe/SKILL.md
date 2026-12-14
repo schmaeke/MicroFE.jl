@@ -23,7 +23,7 @@ discretization" below, and tell the user about the tradeoff.
 1. **Environment.** Check that MicroFE loads in the project: `julia --project -e 'using MicroFE'`. Scripts usually
    also need `StaticArrays` (for `SA[…]`, `SVector`), the stdlibs `LinearAlgebra` and `SparseArrays`, and `WriteVTK`
    for `writevtk`. If one is missing, tell the user what you want to add and why, and ask before adding it: installing
-   changes their environment. MicroFE is added with `Pkg.add(url = "https://github.com/schmaeke/MicroFE.jl")`.
+   changes their environment. MicroFE is added with `Pkg.add("MicroFE")`.
 2. **Documentation of the installed version.** Every export has a docstring. Print them with the bundled script
    (`<this skill's directory>/scripts/doc.jl`): `julia --project <skill-dir>/scripts/doc.jl assemble solve!`, or
    without names for all exports. The package's own examples are in `examples/` under
