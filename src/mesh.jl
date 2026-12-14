@@ -419,6 +419,14 @@ function boundarymesh(m::Mesh, s = nothing)
     Mesh(m.x, facetverts.((m,), f); ctag = m.ftag[f], cnames = copy(m.fnames), m.period)
 end
 
+# The section by the zero level set of the vertex values f (snapped to 0 within rounding); for k => c the points drop
+# coordinate k (π), `transfer` inserts it again (`lift`), and the period lattice drops it. Per cell (vertices v, values z):
+# u holds the h vertices A (z ≥ 0), then the vertices B (z < 0), each sorted by number. The section is Δ_A × Δ_B, split by
+# the staircase triangulation (monotone lattice paths through A × B; the bits of b are the steps in A, i the position in
+# A), on which neighbors agree. Points are keyed by edge; a vertex on the level set keys as itself, and degenerate
+# simplices are dropped. Facets on the level set are found in the cell on the side z < 0 (A the facet, B the opposite
+# vertex); a cell above a boundary facet on it takes that role (z flipped), as it has no neighbor below. Everything per
+# cell is static (no heap allocation for cells that are not cut, and only the Dict and the outputs otherwise).
 """
     slice(mesh, k => c) -> (section, map)
     slice(mesh, φ) -> (section, map)
@@ -456,14 +464,6 @@ copies `P0` and `R` fields. Discontinuous fields take the values of the cell on 
 set, e.g. the left limit `u(t⁻)` of a discontinuous-in-time solution at a time level. The restricted fields have no
 Dirichlet conditions. `map.parent` is the cell cut for each cell of the section.
 """
-# The section by the zero level set of the vertex values f (snapped to 0 within rounding); for k => c the points drop
-# coordinate k (π), `transfer` inserts it again (`lift`), and the period lattice drops it. Per cell (vertices v, values z):
-# u holds the h vertices A (z ≥ 0), then the vertices B (z < 0), each sorted by number. The section is Δ_A × Δ_B, split by
-# the staircase triangulation (monotone lattice paths through A × B; the bits of b are the steps in A, i the position in
-# A), on which neighbors agree. Points are keyed by edge; a vertex on the level set keys as itself, and degenerate
-# simplices are dropped. Facets on the level set are found in the cell on the side z < 0 (A the facet, B the opposite
-# vertex); a cell above a boundary facet on it takes that role (z flipped), as it has no neighbor below. Everything per
-# cell is static (no heap allocation for cells that are not cut, and only the Dict and the outputs otherwise).
 function slice(m::Mesh{D,N}, φ::F) where {D,N,F}
     N > 2 || error("slice: the mesh must have dimension d ≥ 2")
     (k, c), P, a = φ isa Pair ? φ : (0, 0), m.period, φ isa Pair
