@@ -1,6 +1,7 @@
 # MicroFE.jl
 
 [![CI](https://github.com/schmaeke/MicroFE.jl/actions/workflows/CI.yml/badge.svg?branch=main)](https://github.com/schmaeke/MicroFE.jl/actions/workflows/CI.yml?query=branch%3Amain)
+[![Coverage](https://codecov.io/gh/schmaeke/MicroFE.jl/graph/badge.svg)](https://codecov.io/gh/schmaeke/MicroFE.jl)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 
 <picture>
