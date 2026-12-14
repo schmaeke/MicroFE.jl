@@ -1,9 +1,9 @@
 # Contributing to MicroFE.jl
 
-MicroFE.jl is a code-golf finite element library: linear and constant elements on simplices of any dimension, fully
-featured, fast on one thread and on many, and pleasant to use. This file holds the rules, the design decisions and
-invariants that the code relies on, and the roadmap. User-facing behavior is documented in the docstrings; the
-user-facing overview is in `README.md`. Coding agents additionally follow `CLAUDE.md`.
+MicroFE.jl is a finite element library with a minimal code base: linear and constant elements on simplices of any
+dimension, fully featured, fast on one thread and on many, and pleasant to use. This file holds the rules, the design
+decisions and invariants that the code relies on, and the roadmap. User-facing behavior is documented in the docstrings;
+the user-facing overview is in `README.md`. Coding agents additionally follow `CLAUDE.md`.
 
 ## Scope
 
@@ -21,7 +21,7 @@ block ranges), hanging nodes, distributed memory.
 
 ## Score
 
-- `julia golf/score.jl` counts the tokens in `src/` and `ext/`. Whitespace, comments and docstrings are free. Lines are
+- `julia tools/score.jl` counts the tokens in `src/` and `ext/`. Whitespace, comments and docstrings are free. Lines are
   reported for information only.
 - Lower is better, but never at the cost of correctness, of the performance gates, or of a readable public API.
 - Report the score change with every change.
@@ -30,10 +30,10 @@ block ranges), hanging nodes, distributed memory.
 
 - Lines are at most 200 characters.
 - **Public API:** descriptive names (full words or standard math symbols), a docstring on every export, and clear error
-  messages at API boundaries. Users must not be able to tell the library is golfed. Docstrings, comments and error
-  strings cost nothing, so write them.
+  messages at API boundaries. Users must not be able to tell the internals are written for size. Docstrings, comments
+  and error strings cost nothing, so write them.
 - **Internals** may be terse: short local names, comprehensions, broadcasting, dispatch, `Val` and static sizes. Never
-  golf in a way that costs type stability or speed.
+  shorten code in a way that costs type stability or speed.
 - **Use packages instead of reimplementing.** Allowed: Julia stdlibs, StaticArrays, ForwardDiff, FastGaussQuadrature,
   NearestNeighbors, OhMyThreads, and (extensions only) WriteVTK and SimplexAdapt. Finite element, mesh or assembly
   frameworks (Ferrite, Gridap, …) are banned from `src/` and `ext/`. They appear only in `bench/` as references
@@ -273,4 +273,4 @@ quadrature.
    permutation); uniform p for CG and DG with the hierarchical Jacobi-weighted barycentric basis and positive
    quadrature for p ≥ 3; variable p with the minimum rule; hp-adaptivity helpers.
 3. **`transfer` as a sparse prolongation matrix** for user-built multigrid.
-4. **Golf pass.**
+4. **Code-size pass.**
