@@ -28,3 +28,5 @@ jobs:
       - uses: JuliaRegistries/TagBot@v1
         with:
           token: ${{ secrets.GITHUB_TOKEN }}
+          # tags pushed with the deploy key (unlike GITHUB_TOKEN) trigger the Documentation workflow
+          ssh: ${{ secrets.DOCUMENTER_KEY }}
