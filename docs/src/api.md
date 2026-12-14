@@ -1,7 +1,7 @@
 # API
 
-The docstrings of the exported names and of the operator `div` (a method of `Base.div`), followed by those of the
-documented internals.
+The docstrings of the exported names, of the operator `div` (a method of `Base.div`) and of the metric remeshing `adapt`
+(a method of `SimplexAdapt.adapt`), followed by those of the documented internals.
 
 ## Exported
 
@@ -12,6 +12,10 @@ Private = false
 
 ```@docs
 Base.div(::Any)
+```
+
+```@autodocs
+Modules = [MicroFESimplexAdaptExt]
 ```
 
 ## Internals

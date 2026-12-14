@@ -1,9 +1,11 @@
 [deps]
 Documenter = "e30172f5-a6a5-5a46-863b-614d45cd2de4"
 MicroFE = "ac313e08-3994-4592-930b-306e32ba4cf8"
+SimplexAdapt = "f43605f2-6a53-46c0-aae7-75e1b793f14c"
 
 [sources]
 MicroFE = {path = ".."}
 
 [compat]
 Documenter = "1"
+SimplexAdapt = "0.1"

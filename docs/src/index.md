@@ -302,7 +302,7 @@ end
 println(m)
 ```
 
-The method and its options are documented in its docstring (`?adapt` after `using MicroFE, SimplexAdapt`) and in the
+The method and its options are documented in [`adapt`](@ref SimplexAdapt.adapt) and in the
 [documentation of SimplexAdapt.jl](https://simplexadapt.weakform.org/stable/); `examples/metric.jl` adapts to the
 Hessian of a solution.
 
