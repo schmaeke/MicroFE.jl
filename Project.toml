@@ -1,7 +1,7 @@
 name = "MicroFE"
 uuid = "ac313e08-3994-4592-930b-306e32ba4cf8"
-authors = ["Jan Niklas Schmäke"]
 version = "0.1.0"
+authors = ["Jan Niklas Schmäke"]
 
 [deps]
 FastGaussQuadrature = "442a2c76-b920-505d-bb47-c5924d526838"
@@ -24,7 +24,7 @@ MicroFEWriteVTKExt = "WriteVTK"
 FastGaussQuadrature = "1"
 ForwardDiff = "1"
 LinearAlgebra = "1"
-NearestNeighbors = "0.4"
+NearestNeighbors = "0.4, 1"
 OhMyThreads = "0.8"
 SimplexAdapt = "0.1"
 SparseArrays = "1"
